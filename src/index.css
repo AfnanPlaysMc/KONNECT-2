@@ -129,6 +129,33 @@ html, body, #root {
     }
   }
 
+  @keyframes snowTileSlow {
+    0% {
+      transform: translate3d(0, 0, 0);
+    }
+    100% {
+      transform: translate3d(24px, 240px, 0);
+    }
+  }
+
+  @keyframes snowTileMed {
+    0% {
+      transform: translate3d(0, 0, 0);
+    }
+    100% {
+      transform: translate3d(-28px, 320px, 0);
+    }
+  }
+
+  @keyframes snowTileCrystal {
+    0% {
+      transform: translate3d(0, 0, 0);
+    }
+    100% {
+      transform: translate3d(18px, 360px, 0);
+    }
+  }
+
   .animate-fadeIn {
     animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
@@ -144,13 +171,32 @@ html, body, #root {
   .animate-loadingSlide {
     animation: loadingSlide 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
+  .animate-snow-tile-slow {
+    animation: snowTileSlow 11s linear infinite;
+    will-change: transform;
+  }
+  .animate-snow-tile-med {
+    animation: snowTileMed 8.5s linear infinite;
+    will-change: transform;
+  }
+  .animate-snow-tile-crystal {
+    animation: snowTileCrystal 13s linear infinite;
+    will-change: transform;
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .animate-fadeIn,
     .animate-slideUp,
     .animate-scaleIn,
     .animate-floatGentle,
-    .animate-loadingSlide {
+    .animate-loadingSlide,
+    .animate-snow-tile-slow,
+    .animate-snow-tile-med,
+    .animate-snow-tile-crystal {
       animation: none !important;
     }
   }

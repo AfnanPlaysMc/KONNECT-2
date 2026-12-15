@@ -35,6 +35,8 @@ import {
 } from 'lucide-react';
 import { setGoogleAccessToken } from './googleTokenStore';
 import { subscribeUserToPush, sendPushToUser } from './lib/webPush';
+import { WinterOverlay, WinterSnowBackdrop } from './components/WinterOverlay';
+import { syncOxaWinterAnnouncement } from './lib/winterAnnouncement';
 
 // @ts-ignore
 import neuroxAvatar from './assets/images/neurox_ai_avatar_1795956801544.jpg';
@@ -96,6 +98,11 @@ function KonnectWorkspace() {
   const [totalUnread, setTotalUnread] = useState(0);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [activePartner, setActivePartner] = useState<UserProfile | null>(null);
+  const [isCallMinimized, setIsCallMinimized] = useState(false);
+  const [callChatSession, setCallChatSession] = useState<{
+    chatId: string;
+    partner: UserProfile;
+  } | null>(null);
 
   const [showSettings, setShowSettings] = useState(false);
   const [showStories, setShowStories] = useState(false);
@@ -115,11 +122,14 @@ function KonnectWorkspace() {
     onClick: () => void;
   } | null>(null);
 
-  // Sync Tailwind dark class cleanly with White & Blue / Black & Blue theme
+  // Sync Tailwind dark class & cached winter flag
   useEffect(() => {
     const light = isThemeLight(profile?.theme);
     document.documentElement.classList.toggle('dark', !light);
-  }, [profile?.theme]);
+    if (profile) {
+      localStorage.setItem('konnect_winter_effects', String(profile.winterEffects !== false));
+    }
+  }, [profile?.theme, profile?.winterEffects]);
 
   useEffect(() => {
     testConnection();
@@ -267,6 +277,9 @@ function KonnectWorkspace() {
         );
       }
     }
+
+    syncOxaWinterAnnouncement(profile.uid);
+    window.dispatchEvent(new Event('storage'));
   }, [profile?.uid]);
 
   // Offline status on close
@@ -461,6 +474,9 @@ function KonnectWorkspace() {
   const navigateToDashboard = () => {
     setShowStories(false);
     setShowSettings(false);
+    if (callChatSession) {
+      setIsCallMinimized(true);
+    }
     setActiveChatId(null);
     setActivePartner(null);
     if (window.location.pathname !== '/konnectmain') {
@@ -733,6 +749,10 @@ function KonnectWorkspace() {
 
   const activeThemeObj = resolveTheme(profile?.theme);
   const isLight = isThemeLight(profile?.theme);
+  const winterEnabled = profile?.winterEffects !== false;
+  const persistentChatId = callChatSession?.chatId || activeChatId;
+  const persistentPartner = callChatSession?.partner || activePartner;
+  const isViewingPersistentChat = !!persistentChatId && activeChatId === persistentChatId;
 
   if (loading) {
     return (
@@ -836,11 +856,22 @@ function KonnectWorkspace() {
     },
   ];
 
+  const showMainMenuWinter =
+    winterEnabled &&
+    !activeChatId &&
+    !showStories &&
+    !showSettings &&
+    !callChatSession;
+
   return (
     <div
-      className={`h-screen h-[100dvh] w-full max-w-full overflow-hidden ${activeThemeObj.bg} ${activeThemeObj.text} flex flex-col relative transition-colors duration-200`}
+      className={`h-screen h-[100dvh] w-full max-w-full overflow-hidden ${
+        showMainMenuWinter && isLight ? 'bg-white' : activeThemeObj.bg
+      } ${activeThemeObj.text} flex flex-col relative transition-colors duration-200`}
       style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
     >
+      <WinterSnowBackdrop enabled={showMainMenuWinter} isLight={isLight} />
+
       {/* ========================================================= */}
       {/* MOBILE COMPACT TOP BAR (< md)                             */}
       {/* ========================================================= */}
@@ -854,10 +885,10 @@ function KonnectWorkspace() {
             whileTap={{ scale: 0.96 }}
             type="button"
             onClick={navigateToDashboard}
-            className="flex items-center cursor-pointer whitespace-nowrap shrink-0"
+            className="flex items-center cursor-pointer whitespace-nowrap shrink-0 pt-2 overflow-visible"
             title="Konnect"
           >
-            <AppLogo variant="wordmark" className="h-6 w-auto" />
+            <AppLogo variant="wordmark" festiveHat={winterEnabled} className="h-6 w-auto" />
           </motion.button>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -908,10 +939,10 @@ function KonnectWorkspace() {
               whileTap={{ scale: 0.97 }}
               type="button"
               onClick={navigateToDashboard}
-              className="flex items-center cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center cursor-pointer whitespace-nowrap shrink-0 pt-2 overflow-visible"
               title="Konnect by Oxa Studios"
             >
-              <AppLogo variant="wordmark" className="h-7 w-auto" />
+              <AppLogo variant="wordmark" festiveHat={winterEnabled} className="h-7 w-auto" />
             </motion.button>
 
             {/* Zone 2: Animated Desktop Navigation Tabs */}
@@ -1015,54 +1046,94 @@ function KonnectWorkspace() {
         </header>
       )}
 
+      <WinterOverlay enabled={showMainMenuWinter} isLight={isLight} />
+
       {/* Primary Workspace Stage */}
-      <main className="flex-1 flex flex-col relative min-h-0 overflow-hidden">
-        <AnimatePresence mode="wait">
-          {activeChatId && activePartner ? (
-            <motion.div
-              key={`chat-${activeChatId}`}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 6 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="flex-1 flex flex-col min-h-0 w-full md:max-w-6xl md:mx-auto md:py-4 md:px-6"
+      <main className="relative z-10 flex-1 flex flex-col min-h-0 overflow-hidden">
+        {!activeChatId && (
+          <div className="flex-1 flex flex-col min-h-0">
+            <ChatsHub
+              profile={profile}
+              winterEnabled={showMainMenuWinter}
+              onSelectChat={handleSelectChat}
+              onOpenChatWithFriend={openChatWithFriend}
+              onOpenContacts={() => navigateToSettings('contacts')}
+              onOpenStories={navigateToStories}
+              onToggleTheme={handleToggleLightDark}
+              onUpdateProfile={handleUpdateProfileState}
+              openAddFriendSignal={addFriendSignal}
+            />
+          </div>
+        )}
+
+        {activeChatId && activePartner && persistentChatId && activeChatId !== persistentChatId && (
+          <div
+            key={`secondary-${activeChatId}`}
+            className="flex-1 flex flex-col min-h-0 w-full md:max-w-6xl md:mx-auto md:py-4 md:px-6"
+          >
+            <div
+              className={`flex-1 flex flex-col min-h-0 overflow-hidden md:rounded-2xl md:border shadow-xl ${
+                isLight ? 'md:border-sky-200 shadow-sky-950/5' : 'md:border-sky-900/70 shadow-black/50'
+              }`}
             >
-              <div
-                className={`flex-1 flex flex-col min-h-0 overflow-hidden md:rounded-2xl md:border shadow-xl ${
-                  isLight ? 'md:border-sky-200 shadow-sky-950/5' : 'md:border-sky-900/70 shadow-black/50'
-                }`}
-              >
-                <ChatWindow
-                  chatId={activeChatId}
-                  myProfile={profile}
-                  partnerProfile={activePartner}
-                  onCloseChat={navigateToDashboard}
-                  profilesMap={profilesMap}
-                />
-              </div>
-            </motion.div>
-          ) : (
-            <motion.div
-              key="hub"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              className="flex-1 flex flex-col min-h-0"
-            >
-              <ChatsHub
-                profile={profile}
-                onSelectChat={handleSelectChat}
-                onOpenChatWithFriend={openChatWithFriend}
-                onOpenContacts={() => navigateToSettings('contacts')}
-                onOpenStories={navigateToStories}
-                onToggleTheme={handleToggleLightDark}
-                onUpdateProfile={handleUpdateProfileState}
-                openAddFriendSignal={addFriendSignal}
+              <ChatWindow
+                chatId={activeChatId}
+                myProfile={profile}
+                partnerProfile={activePartner}
+                onCloseChat={navigateToDashboard}
+                profilesMap={profilesMap}
               />
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+          </div>
+        )}
+
+        {persistentChatId && persistentPartner && (
+          <div
+            key={persistentChatId}
+            className={
+              isViewingPersistentChat
+                ? 'flex-1 flex flex-col min-h-0 w-full md:max-w-6xl md:mx-auto md:py-4 md:px-6'
+                : 'contents'
+            }
+          >
+            <div
+              className={
+                isViewingPersistentChat
+                  ? `flex-1 flex flex-col min-h-0 overflow-hidden md:rounded-2xl md:border shadow-xl ${
+                      isLight ? 'md:border-sky-200 shadow-sky-950/5' : 'md:border-sky-900/70 shadow-black/50'
+                    }`
+                  : 'contents'
+              }
+            >
+              <ChatWindow
+                chatId={persistentChatId}
+                myProfile={profile}
+                partnerProfile={persistentPartner}
+                onCloseChat={navigateToDashboard}
+                profilesMap={profilesMap}
+                isCallMinimized={isCallMinimized}
+                detachedMiniMode={!isViewingPersistentChat}
+                onToggleMinimizeCall={setIsCallMinimized}
+                onExpandCall={() => {
+                  setIsCallMinimized(false);
+                  handleSelectChat(persistentChatId, persistentPartner);
+                }}
+                onCallActiveChange={(active) => {
+                  if (active) {
+                    setCallChatSession((prev) =>
+                      prev?.chatId === persistentChatId
+                        ? prev
+                        : { chatId: persistentChatId, partner: persistentPartner }
+                    );
+                  } else {
+                    setCallChatSession(null);
+                    setIsCallMinimized(false);
+                  }
+                }}
+              />
+            </div>
+          </div>
+        )}
       </main>
 
       {/* ========================================================= */}
@@ -1070,7 +1141,7 @@ function KonnectWorkspace() {
       {/* ========================================================= */}
       {!activeChatId && !showStories && !showSettings && (
         <nav
-          className={`md:hidden grid grid-cols-4 h-16 border-t flex-shrink-0 backdrop-blur-md ${
+          className={`md:hidden grid grid-cols-4 h-[calc(4rem+env(safe-area-inset-bottom,0px))] pb-safe border-t flex-shrink-0 backdrop-blur-md ${
             isLight ? 'bg-white/95 border-sky-200' : 'bg-black/95 border-sky-900/70'
           }`}
         >

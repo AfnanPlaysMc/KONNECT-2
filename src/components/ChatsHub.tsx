@@ -16,9 +16,12 @@ import {
   Moon,
   Pin,
   PinOff,
+  Bookmark,
+  CheckCheck,
 } from 'lucide-react';
 import { VerifiedBadge } from './VerifiedBadge';
 import { KonnectText } from './AppLogo';
+import { WinterFrostStrip } from './WinterOverlay';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   collection,
@@ -53,6 +56,7 @@ const getBotPhotoURL = (uid: string, url: string | undefined): string => {
 
 interface ChatsHubProps {
   profile: UserProfile;
+  winterEnabled?: boolean;
   onSelectChat: (chatId: string, partnerProfile: UserProfile) => void;
   onOpenChatWithFriend: (friendUid: string) => void;
   onOpenContacts: () => void;
@@ -65,6 +69,7 @@ interface ChatsHubProps {
 
 export default function ChatsHub({
   profile,
+  winterEnabled = profile.winterEffects !== false,
   onSelectChat,
   onOpenChatWithFriend,
   onOpenContacts,
@@ -78,6 +83,7 @@ export default function ChatsHub({
   const [filterTab, setFilterTab] = useState<'all' | 'unread' | 'direct' | 'groups'>('all');
   const [statusInputOpen, setStatusInputOpen] = useState(false);
   const [statusDraft, setStatusDraft] = useState(profile.customStatus || '');
+  const [localSyncTick, setLocalSyncTick] = useState(0);
   const [chats, setChats] = useState<
     {
       id: string;
@@ -119,6 +125,12 @@ export default function ChatsHub({
     setStatusDraft(profile.customStatus || '');
   }, [profile.customStatus]);
 
+  useEffect(() => {
+    const onStorageSync = () => setLocalSyncTick((t) => t + 1);
+    window.addEventListener('storage', onStorageSync);
+    return () => window.removeEventListener('storage', onStorageSync);
+  }, []);
+
   const handleSaveQuickStatus = async (nextStatus: string) => {
     const cleaned = nextStatus.trim().slice(0, 48);
     setStatusDraft(cleaned);
@@ -144,6 +156,72 @@ export default function ChatsHub({
     } catch (err) {
       console.warn('Could not update pinned chats:', err);
     }
+  };
+
+  const handleOpenSavedVault = async () => {
+    const vaultChatId = `saved_${profile.uid}`;
+    const vaultPartner: UserProfile = {
+      uid: profile.uid,
+      displayName: 'Saved Messages',
+      username: 'vault',
+      photoURL: profile.photoURL || avatarFallback,
+      bio: 'Personal Cloud Vault · Private notes, links & photos synced across your devices.',
+      blockedUsers: [],
+      closeFriends: [],
+      customList: [],
+      theme: profile.theme || 'black-blue',
+      stealthMode: false,
+      readReceipts: true,
+      notificationSounds: {},
+      status: 'online',
+    };
+    try {
+      const ref = doc(db, 'chats', vaultChatId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          isSavedVault: true,
+          participants: [profile.uid],
+          createdAt: new Date(),
+          lastMessage: {
+            text: 'Your private cloud vault is ready.',
+            senderId: profile.uid,
+            timestamp: new Date(),
+          },
+          unreadCount: {
+            [profile.uid]: 0,
+          },
+        });
+      }
+    } catch (e) {
+      console.warn('Could not initialize Saved Messages vault:', e);
+    }
+    onSelectChat(vaultChatId, vaultPartner);
+  };
+
+  const handleMarkAllRead = async () => {
+    const unreadFirestore = chats.filter(
+      (c) => (c.unread || 0) > 0 && c.partner.uid !== 'orion-ai' && c.partner.uid !== 'oxa-studios'
+    );
+    await Promise.all(
+      unreadFirestore.map((c) =>
+        updateDoc(doc(db, 'chats', c.id), {
+          [`unreadCount.${profile.uid}`]: 0,
+        }).catch(() => {})
+      )
+    );
+    ['orion-ai', 'oxa-studios'].forEach((botId) => {
+      const key = `konnect_local_chat_${botId}_${profile.uid}`;
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          parsed.unreadCount = { ...(parsed.unreadCount || {}), [profile.uid]: 0 };
+          localStorage.setItem(key, JSON.stringify(parsed));
+        }
+      } catch {}
+    });
+    window.dispatchEvent(new Event('storage'));
   };
 
   useEffect(() => {
@@ -254,6 +332,32 @@ export default function ChatsHub({
 
         for (const chatDoc of snapshot.docs) {
           const chatData = chatDoc.data();
+
+          if (chatData.isSavedVault || chatDoc.id === `saved_${profile.uid}`) {
+            chatsList.push({
+              id: chatDoc.id,
+              isSavedVault: true,
+              isGroup: false,
+              partner: {
+                uid: profile.uid,
+                displayName: 'Saved Messages',
+                username: 'vault',
+                photoURL: profile.photoURL || avatarFallback,
+                bio: 'Personal Cloud Vault · Private notes, links & photos synced across your devices.',
+                blockedUsers: [],
+                closeFriends: [],
+                customList: [],
+                theme: profile.theme || 'black-blue',
+                stealthMode: false,
+                readReceipts: true,
+                notificationSounds: {},
+                status: 'online',
+              },
+              lastMessage: chatData.lastMessage || null,
+              unread: 0,
+            });
+            continue;
+          }
 
           if (chatData.isGroup) {
             chatsList.push({
@@ -442,7 +546,7 @@ export default function ChatsHub({
     );
 
     return () => unsubscribe();
-  }, [profile]);
+  }, [profile, localSyncTick]);
 
   const handleSearchUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -614,6 +718,9 @@ export default function ChatsHub({
   };
 
   const mappedChats = chats.map((c) => {
+    if (c.isSavedVault) {
+      return c;
+    }
     let partnerProfile = realtimeProfiles[c.partner.uid] || c.partner;
     if (partnerProfile.uid === 'orion-ai') {
       partnerProfile = {
@@ -641,6 +748,8 @@ export default function ChatsHub({
       },
     };
   });
+
+  const totalUnreadChats = mappedChats.reduce((sum, c) => sum + (c.unread || 0), 0);
 
   const pinnedChatSet = new Set(profile.pinnedChats || []);
 
@@ -822,6 +931,8 @@ export default function ChatsHub({
       {/* MOBILE TOUCH-FIRST LAYOUT (< md)                          */}
       {/* ========================================================= */}
       <div className="md:hidden px-4 py-4 space-y-4 pb-6">
+        {winterEnabled && <WinterFrostStrip isLight={isLight} compact />}
+
         {/* Search Bar */}
         <div className="relative">
           <Search className={`absolute left-3.5 top-3.5 w-4 h-4 ${mutedTextCls}`} />
@@ -858,6 +969,14 @@ export default function ChatsHub({
           </button>
           <button
             type="button"
+            onClick={handleOpenSavedVault}
+            className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 flex-shrink-0 cursor-pointer whitespace-nowrap ${surfaceCls}`}
+          >
+            <Bookmark className="w-4 h-4 text-sky-400" />
+            <span>Saved Vault</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onOpenChatWithFriend('orion-ai')}
             className={`min-h-[44px] px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 flex-shrink-0 cursor-pointer whitespace-nowrap ${surfaceCls}`}
           >
@@ -875,31 +994,78 @@ export default function ChatsHub({
         </div>
 
         {/* Mobile Quick Status Strip */}
-        <div className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 ${surfaceCls}`}>
-          <div className="min-w-0 flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-sky-400 flex-shrink-0" />
-            <span className="text-xs font-semibold truncate">
-              {profile.customStatus || 'Available'}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
-            {quickMoodOptions.slice(0, 3).map((m) => (
+        <div className={`px-3.5 py-2.5 rounded-2xl border space-y-2 ${surfaceCls}`}>
+          <div className="flex flex-col min-[420px]:flex-row min-[420px]:items-center justify-between gap-2">
+            <div className="min-w-0 flex items-center justify-between gap-2">
+              <div className="min-w-0 flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-sky-400 flex-shrink-0" />
+                <span className="text-xs font-semibold truncate">
+                  {profile.customStatus || 'Available'}
+                </span>
+              </div>
               <button
-                key={m}
                 type="button"
-                onClick={() => handleSaveQuickStatus(m)}
-                className={`px-2 py-1 rounded-lg text-[10px] font-semibold border whitespace-nowrap cursor-pointer ${
-                  profile.customStatus === m
-                    ? 'bg-sky-400 border-sky-400 text-slate-950 font-bold'
-                    : isLight
-                      ? 'bg-[#F3FAFF] border-sky-200 text-slate-600'
-                      : 'bg-black border-sky-900/70 text-slate-300'
-                }`}
+                onClick={() => setStatusInputOpen((v) => !v)}
+                className="min-[420px]:hidden text-[11px] font-semibold text-sky-400 cursor-pointer shrink-0"
               >
-                {m}
+                {statusInputOpen ? 'Close' : 'Custom'}
               </button>
-            ))}
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+              {quickMoodOptions.slice(0, 3).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => handleSaveQuickStatus(m)}
+                  className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[10px] font-semibold border whitespace-nowrap cursor-pointer ${
+                    profile.customStatus === m
+                      ? 'bg-sky-400 border-sky-400 text-slate-950 font-bold'
+                      : isLight
+                        ? 'bg-[#F3FAFF] border-sky-200 text-slate-600'
+                        : 'bg-black border-sky-900/70 text-slate-300'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setStatusInputOpen((v) => !v)}
+                className="hidden min-[420px]:inline-block px-2 py-1 text-[10px] font-semibold text-sky-400 cursor-pointer whitespace-nowrap"
+              >
+                {statusInputOpen ? 'Close' : 'Custom'}
+              </button>
+            </div>
           </div>
+
+          {statusInputOpen && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSaveQuickStatus(statusDraft);
+              }}
+              className="flex gap-1.5"
+            >
+              <input
+                type="text"
+                maxLength={48}
+                value={statusDraft}
+                onChange={(e) => setStatusDraft(e.target.value)}
+                placeholder="Set custom status..."
+                className={`flex-1 px-3 py-1.5 rounded-xl border text-xs outline-none focus:border-sky-400 ${
+                  isLight
+                    ? 'bg-[#F3FAFF] border-sky-200 text-slate-900'
+                    : 'bg-black border-sky-900/70 text-white'
+                }`}
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-xl bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer"
+              >
+                Set
+              </button>
+            </form>
+          )}
         </div>
 
         {/* Segmented Filter */}
@@ -1033,22 +1199,29 @@ export default function ChatsHub({
 
         {/* Mobile Official Channels */}
         {officialsChats.length > 0 && (
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2.5">
             {officialsChats.map((chat) => (
               <button
                 type="button"
                 key={chat.id}
                 onClick={() => onSelectChat(chat.id, chat.partner)}
-                className={`p-3 rounded-2xl border text-left transition cursor-pointer ${surfaceCls}`}
+                className={`p-3 rounded-2xl border text-left transition cursor-pointer relative ${surfaceCls}`}
               >
-                <div className="flex items-center gap-2 mb-1.5">
-                  <img
-                    src={getBotPhotoURL(chat.partner.uid, chat.partner.photoURL)}
-                    alt={chat.partner.displayName}
-                    className="w-8 h-8 rounded-full object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                  <VerifiedBadge className="w-3.5 h-3.5 flex-shrink-0" />
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <img
+                      src={getBotPhotoURL(chat.partner.uid, chat.partner.photoURL)}
+                      alt={chat.partner.displayName}
+                      className="w-8 h-8 rounded-full object-cover flex-shrink-0"
+                      referrerPolicy="no-referrer"
+                    />
+                    <VerifiedBadge className="w-3.5 h-3.5 flex-shrink-0" />
+                  </div>
+                  {(chat.unread || 0) > 0 && (
+                    <span className="h-5 min-w-[20px] px-1.5 bg-sky-400 text-[10px] font-mono font-bold text-slate-950 rounded-full flex items-center justify-center tabular-nums">
+                      {chat.unread}
+                    </span>
+                  )}
                 </div>
                 <p className="font-display text-xs font-bold truncate">
                   <KonnectText text={chat.partner.displayName} />
@@ -1063,10 +1236,20 @@ export default function ChatsHub({
 
         {/* Mobile Conversations List */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className={`text-xs font-semibold ${mutedTextCls}`}>
               Conversations · <span className="font-mono tabular-nums">{conversationChats.length}</span>
             </h2>
+            {totalUnreadChats > 0 && (
+              <button
+                type="button"
+                onClick={handleMarkAllRead}
+                className="text-[11px] font-semibold text-sky-500 dark:text-sky-400 flex items-center gap-1 cursor-pointer"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                <span>Mark all read</span>
+              </button>
+            )}
           </div>
 
           {conversationChats.length === 0 ? (
@@ -1109,14 +1292,28 @@ export default function ChatsHub({
       <div className="hidden md:grid max-w-7xl mx-auto w-full px-8 py-7 grid-cols-12 gap-7 items-start">
         {/* Left Main Feed Column (8 cols) */}
         <div className="col-span-8 space-y-5 min-w-0">
+          {winterEnabled && <WinterFrostStrip isLight={isLight} />}
+
           {/* Desktop Header + Search + Filter Row */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="font-display text-2xl font-bold tracking-tight">Messages</h1>
-              <p className={`text-xs mt-0.5 ${mutedTextCls}`}>
-                {conversationChats.length} active conversation{conversationChats.length === 1 ? '' : 's'}
-                {pinnedChatSet.size > 0 && ` · ${pinnedChatSet.size} pinned`}
-              </p>
+              <div className="flex items-center gap-3 mt-0.5">
+                <p className={`text-xs ${mutedTextCls}`}>
+                  {conversationChats.length} active conversation{conversationChats.length === 1 ? '' : 's'}
+                  {pinnedChatSet.size > 0 && ` · ${pinnedChatSet.size} pinned`}
+                </p>
+                {totalUnreadChats > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="text-xs font-semibold text-sky-500 dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    <span>Mark all read</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center gap-3 flex-1 max-w-xl justify-end">
@@ -1336,6 +1533,21 @@ export default function ChatsHub({
                 <Contact className="w-4 h-4 text-sky-400 shrink-0" />
                 <span>Kontacts</span>
               </button>
+              <button
+                type="button"
+                onClick={handleOpenSavedVault}
+                className={`col-span-2 p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                  isLight
+                    ? 'bg-sky-50 border-sky-200 text-slate-800 hover:bg-sky-100'
+                    : 'bg-[#0A192F] border-sky-900/70 text-slate-100 hover:bg-sky-950/60'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Bookmark className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>Saved Messages · Personal Cloud Vault</span>
+                </span>
+                <ArrowUpRight className={`w-4 h-4 shrink-0 ${mutedTextCls}`} />
+              </button>
             </div>
           </section>
 
@@ -1373,7 +1585,14 @@ export default function ChatsHub({
                       </p>
                     </div>
                   </div>
-                  <ArrowUpRight className={`w-4 h-4 flex-shrink-0 ${mutedTextCls}`} />
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {(chat.unread || 0) > 0 && (
+                      <span className="h-5 min-w-[20px] px-1.5 bg-sky-400 text-[10px] font-mono font-bold text-slate-950 rounded-full flex items-center justify-center tabular-nums">
+                        {chat.unread}
+                      </span>
+                    )}
+                    <ArrowUpRight className={`w-4 h-4 flex-shrink-0 ${mutedTextCls}`} />
+                  </div>
                 </button>
               ))}
             </section>
@@ -1586,7 +1805,7 @@ export default function ChatsHub({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 18, scale: 0.97 }}
               transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-              className={`w-full sm:max-w-sm ${activeThemeObj.card} border ${activeThemeObj.border} rounded-t-3xl sm:rounded-2xl p-5 shadow-xl max-h-[85vh] flex flex-col`}
+              className={`w-full sm:max-w-sm ${activeThemeObj.card} border ${activeThemeObj.border} rounded-t-3xl sm:rounded-2xl p-5 pb-safe shadow-xl max-h-[85vh] flex flex-col`}
             >
             <div className="flex justify-between items-center mb-4">
               <h4 className="font-display font-bold text-sm">Add Konnection</h4>
@@ -1748,7 +1967,7 @@ export default function ChatsHub({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 18, scale: 0.97 }}
               transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-              className={`w-full sm:max-w-sm ${activeThemeObj.card} border ${activeThemeObj.border} rounded-t-3xl sm:rounded-2xl p-5 shadow-xl max-h-[85vh] flex flex-col`}
+              className={`w-full sm:max-w-sm ${activeThemeObj.card} border ${activeThemeObj.border} rounded-t-3xl sm:rounded-2xl p-5 pb-safe shadow-xl max-h-[85vh] flex flex-col`}
             >
             <div className="flex justify-between items-center mb-4">
               <h4 className="font-display font-bold text-sm">Create Group Chat</h4>

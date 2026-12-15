@@ -3,9 +3,10 @@ import React from 'react';
 interface AppLogoProps {
   className?: string;
   variant?: 'wordmark' | 'mark';
+  festiveHat?: boolean;
 }
 
-export function AppLogo({ className, variant = 'wordmark' }: AppLogoProps) {
+export function AppLogo({ className, variant = 'wordmark', festiveHat = false }: AppLogoProps) {
   if (variant === 'mark') {
     return (
       <img
@@ -14,6 +15,61 @@ export function AppLogo({ className, variant = 'wordmark' }: AppLogoProps) {
         draggable={false}
         className={`object-contain select-none ${className || 'w-8 h-8'}`}
       />
+    );
+  }
+
+  if (festiveHat) {
+    return (
+      <span className="relative inline-flex items-center select-none overflow-visible">
+        <img
+          src="/konnect-logo.png"
+          alt="Konnect"
+          draggable={false}
+          className={`object-contain select-none ${className || 'h-7 w-auto'}`}
+        />
+        <svg
+          viewBox="0 0 64 48"
+          aria-hidden="true"
+          className="pointer-events-none absolute h-[66%] w-auto"
+          style={{
+            left: '5.06%',
+            top: '-48%',
+            transform: 'translateX(-37.5%) rotate(-6deg)',
+            transformOrigin: '37.5% 88%',
+          }}
+        >
+          <path
+            d="M10 34 C13 15 26 6 44 10 C50 11.5 53 16 50 20.5 C43 19 37 22 34 34 Z"
+            fill="#E11D48"
+          />
+          <path
+            d="M18 26 C23 16 32 11 45 13"
+            stroke="#FB7185"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            fill="none"
+            opacity="0.72"
+          />
+          <rect
+            x="7"
+            y="32"
+            width="34"
+            height="10"
+            rx="5"
+            fill="#FFFFFF"
+            stroke="#BAE6FD"
+            strokeWidth="1.2"
+          />
+          <circle
+            cx="52.5"
+            cy="19"
+            r="6"
+            fill="#FFFFFF"
+            stroke="#BAE6FD"
+            strokeWidth="1.2"
+          />
+        </svg>
+      </span>
     );
   }
 

@@ -18,6 +18,7 @@ import {
   Download,
   Trash2,
   Bell,
+  Snowflake,
 } from 'lucide-react';
 import { signOut } from 'firebase/auth';
 import { auth, db } from '../firebase';
@@ -27,6 +28,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import GoogleContactsView from './GoogleContactsView';
 import { KonnectText } from './AppLogo';
 import { compressImageFile } from '../lib/imageUtils';
+import { syncOxaWinterAnnouncement } from '../lib/winterAnnouncement';
 
 // @ts-ignore
 import bannerStudioLight from '../assets/images/banner_studio_light_1795956800893.jpg';
@@ -56,6 +58,7 @@ export default function Settings({ profile, onUpdateProfile, onClose, initialTab
 
   const [stealthMode, setStealthMode] = useState(profile.stealthMode);
   const [readReceipts, setReadReceipts] = useState(profile.readReceipts);
+  const [winterEffects, setWinterEffects] = useState(profile.winterEffects !== false);
   const [blockedProfiles, setBlockedProfiles] = useState<UserProfile[]>([]);
   const [closeFriendsProfiles, setCloseFriendsProfiles] = useState<UserProfile[]>([]);
 
@@ -205,6 +208,20 @@ export default function Settings({ profile, onUpdateProfile, onClose, initialTab
       onUpdateProfile(updated);
     } catch {
       setReadReceipts(!next);
+    }
+  };
+
+  const toggleWinterEffects = async () => {
+    const next = !winterEffects;
+    setWinterEffects(next);
+    localStorage.setItem('konnect_winter_effects', String(next));
+    const updated = { ...profile, winterEffects: next };
+    onUpdateProfile(updated);
+    setMessage(next ? 'KONNECT WINTER effects enabled.' : 'KONNECT WINTER effects turned off.');
+    try {
+      await updateDoc(doc(db, 'profiles', profile.uid), { winterEffects: next });
+    } catch {
+      setError('Could not sync Winter effects preference.');
     }
   };
 
@@ -364,7 +381,8 @@ export default function Settings({ profile, onUpdateProfile, onClose, initialTab
     localStorage.removeItem(`konnect_local_chat_orion-ai_${profile.uid}`);
     localStorage.removeItem(`konnect_local_messages_oxa-studios_${profile.uid}`);
     localStorage.removeItem(`konnect_local_chat_oxa-studios_${profile.uid}`);
-    setMessage('Cleared local Neurox AI and announcement cache.');
+    syncOxaWinterAnnouncement(profile.uid);
+    setMessage('Cleared local AI cache and refreshed Winter announcements.');
   };
 
   const handleTestNotification = async () => {
@@ -422,25 +440,25 @@ export default function Settings({ profile, onUpdateProfile, onClose, initialTab
           }`}
         >
           <div className="h-14 px-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <button
                 onClick={onClose}
-                className={`min-h-[40px] min-w-[40px] rounded-xl border flex items-center justify-center transition cursor-pointer ${
+                className={`min-h-[42px] min-w-[42px] rounded-xl border flex items-center justify-center transition cursor-pointer shrink-0 ${
                   isLight ? 'border-sky-200 bg-sky-100/70 text-sky-700' : 'border-sky-900/70 bg-[#0A192F] text-sky-300'
                 }`}
                 title="Back"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h3 className="font-display font-bold text-sm truncate">Settings</h3>
-                <p className="text-[11px] text-slate-500 truncate">Powered by & made in SPARK™ ENGINE By Oxa Studios</p>
+                <p className="text-[11px] text-slate-500 truncate">KONNECT WINTER · Oxa Studios</p>
               </div>
             </div>
             <button
               onClick={() => setConfirmLogout(true)}
               type="button"
-              className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
+              className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer shrink-0 whitespace-nowrap ${
                 isLight
                   ? 'bg-rose-50 border-rose-200 text-rose-600'
                   : 'bg-rose-500/10 border-rose-500/25 text-rose-400'
@@ -462,7 +480,7 @@ export default function Settings({ profile, onUpdateProfile, onClose, initialTab
                     setMessage('');
                     setError('');
                   }}
-                  className={`flex-shrink-0 min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  className={`flex-shrink-0 min-h-[42px] px-3.5 py-2 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-sky-400 text-slate-950 font-bold shadow-sm'
                       : isLight
@@ -762,6 +780,33 @@ export default function Settings({ profile, onUpdateProfile, onClose, initialTab
                       );
                     })}
                   </div>
+                </div>
+
+                {/* KONNECT WINTER Effects Toggle */}
+                <div className={`p-4 rounded-2xl border flex items-center justify-between gap-4 ${cardSurface}`}>
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-bold flex items-center gap-1.5">
+                      <Snowflake className="w-4 h-4 text-sky-400 flex-shrink-0" />
+                      <span>KONNECT WINTER Effects</span>
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                      Show falling snow, frosty accents, snowmen, and the holiday Santa hat on the main menu & sign-in logo.
+                    </p>
+                  </div>
+                  <button
+                    onClick={toggleWinterEffects}
+                    type="button"
+                    aria-label="Toggle KONNECT WINTER Effects"
+                    className={`w-12 h-6 rounded-full p-0.5 transition cursor-pointer flex-shrink-0 ${
+                      winterEffects ? 'bg-sky-400' : isLight ? 'bg-sky-200' : 'bg-sky-950'
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                        winterEffects ? 'translate-x-6' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
                 </div>
 
                 <div className={`border-t pt-5 ${activeThemeObj.border}`}>

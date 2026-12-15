@@ -427,7 +427,7 @@ export default function Stories({
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 md:px-8 md:py-6 custom-scrollbar max-w-6xl w-full mx-auto">
+      <div className="flex-1 overflow-y-auto px-4 py-4 pb-safe md:px-8 md:py-6 custom-scrollbar max-w-6xl w-full mx-auto">
         {error && !isCreating && (
           <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-500 text-xs flex items-center gap-2">
             <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -723,7 +723,7 @@ export default function Stories({
 
               <div className={`pt-3 border-t ${activeThemeObj.border} space-y-2`}>
                 <span className="block text-xs font-semibold text-slate-500">Audience</span>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                   {[
                     { id: 'friends', label: 'All Konnections' },
                     { id: 'close', label: 'Close Konnections' },
@@ -733,7 +733,7 @@ export default function Stories({
                       key={opt.id}
                       type="button"
                       onClick={() => setAudience(opt.id as 'friends' | 'close' | 'custom')}
-                      className={`py-2 px-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      className={`min-h-[42px] py-2 px-1.5 sm:px-2 rounded-xl border text-[11px] sm:text-xs font-bold leading-tight transition cursor-pointer ${
                         audience === opt.id
                           ? 'bg-sky-400 border-sky-400 text-slate-950'
                           : isLight
@@ -748,14 +748,14 @@ export default function Stories({
               </div>
             </div>
 
-            <div className={`p-4 border-t ${activeThemeObj.border} flex gap-3`}>
+            <div className={`p-4 pb-safe border-t ${activeThemeObj.border} flex gap-3`}>
               <button
                 type="button"
                 onClick={() => {
                   setIsCreating(false);
                   setError('');
                 }}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                className={`flex-1 min-h-[44px] py-2.5 rounded-xl text-xs font-semibold border cursor-pointer ${
                   isLight ? 'border-sky-200 hover:bg-sky-50' : 'border-sky-900/70 hover:bg-[#0A192F]'
                 }`}
               >
@@ -764,7 +764,7 @@ export default function Stories({
               <button
                 type="submit"
                 disabled={loading || (mediaType === 'text' && !storyText.trim()) || (mediaType === 'image' && !storyImage)}
-                className="flex-1 py-2.5 bg-sky-400 hover:bg-sky-300 text-xs font-bold text-slate-950 rounded-xl disabled:opacity-40 cursor-pointer"
+                className="flex-1 min-h-[44px] py-2.5 bg-sky-400 hover:bg-sky-300 text-xs font-bold text-slate-950 rounded-xl disabled:opacity-40 cursor-pointer"
               >
                 {loading ? 'Publishing...' : 'Share Story'}
               </button>
@@ -857,7 +857,7 @@ export default function Stories({
                         e.stopPropagation();
                         handleDeleteStory(activeStory.id);
                       }}
-                      className="p-2 bg-black/40 hover:bg-rose-600 text-white rounded-full transition cursor-pointer"
+                      className="min-h-[40px] min-w-[40px] p-2 bg-black/40 hover:bg-rose-600 text-white rounded-full flex items-center justify-center transition cursor-pointer"
                       title="Delete story"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -870,7 +870,7 @@ export default function Stories({
                       setActiveStoryIdx(null);
                       setActiveFeedIds([]);
                     }}
-                    className="p-2 bg-black/40 hover:bg-black/70 text-white rounded-full transition cursor-pointer"
+                    className="min-h-[40px] min-w-[40px] p-2 bg-black/40 hover:bg-black/70 text-white rounded-full flex items-center justify-center transition cursor-pointer"
                     title="Close"
                   >
                     <X className="w-4 h-4" />
@@ -906,7 +906,7 @@ export default function Stories({
             </div>
 
             {/* Bottom Action Bar */}
-            <div className="relative z-20 p-3 bg-gradient-to-t from-black/80 to-transparent">
+            <div className="relative z-20 p-3 pb-safe bg-gradient-to-t from-black/80 to-transparent">
               {activeStory.userId === profile.uid ? (
                 <div className="flex justify-center">
                   <button

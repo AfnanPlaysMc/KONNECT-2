@@ -21,6 +21,7 @@ export interface UserProfile {
   status: 'online' | 'offline';
   customStatus?: string;
   pinnedChats?: string[];
+  winterEffects?: boolean;
   lastSeen?: any;
 }
 
@@ -77,6 +78,12 @@ export interface Story {
   viewers: string[];
 }
 
+export interface CallSignalCandidate {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+}
+
 export interface CallSession {
   id: string;
   callerId: string;
@@ -84,6 +91,10 @@ export interface CallSession {
   type: 'voice' | 'video';
   status: 'ringing' | 'connected' | 'ended';
   roomId?: string;
+  offer?: { type: string; sdp: string };
+  answer?: { type: string; sdp: string };
+  callerCandidates?: CallSignalCandidate[];
+  receiverCandidates?: CallSignalCandidate[];
 }
 
 export interface ThemePreset {

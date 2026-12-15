@@ -43,6 +43,11 @@ import {
   Star,
   BarChart3,
   FileText,
+  Plus,
+  PictureInPicture2,
+  SwitchCamera,
+  Bookmark,
+  Timer,
 } from 'lucide-react';
 import {
   collection,
@@ -50,6 +55,7 @@ import {
   orderBy,
   onSnapshot,
   addDoc,
+  setDoc,
   updateDoc,
   doc,
   arrayUnion,
@@ -84,11 +90,16 @@ import bannerStudioLight from '../assets/images/banner_studio_light_179595680089
 // @ts-ignore
 import bannerStudioDark from '../assets/images/banner_studio_dark_1795956801909.jpg';
 
-declare global {
-  interface Window {
-    JitsiMeetExternalAPI: any;
-  }
-}
+const RTC_ICE_SERVERS: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+};
+
+const isMobileDevice = () =>
+  typeof window !== 'undefined' &&
+  (window.innerWidth < 768 || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
 
 export const GROUP_PICTURE_PRESETS = [
   { name: 'Studio', url: oxaStudiosLogo },
@@ -316,6 +327,11 @@ interface ChatWindowProps {
   onCloseChat?: () => void;
   profilesMap: Record<string, UserProfile>;
   autoOpenProfile?: boolean;
+  isCallMinimized?: boolean;
+  detachedMiniMode?: boolean;
+  onToggleMinimizeCall?: (minimized: boolean) => void;
+  onExpandCall?: () => void;
+  onCallActiveChange?: (active: boolean) => void;
 }
 
 export default function ChatWindow({
@@ -325,6 +341,11 @@ export default function ChatWindow({
   onCloseChat,
   profilesMap,
   autoOpenProfile,
+  isCallMinimized = false,
+  detachedMiniMode = false,
+  onToggleMinimizeCall,
+  onExpandCall,
+  onCallActiveChange,
 }: ChatWindowProps) {
   const partnerProfile =
     rawPartnerProfile.uid === 'orion-ai'
@@ -345,8 +366,11 @@ export default function ChatWindow({
         : rawPartnerProfile;
 
   const isLight = isThemeLight(myProfile.theme);
+  const isSavedVault = chatId === `saved_${myProfile.uid}` || partnerProfile.uid === myProfile.uid;
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [disappearAfterHours, setDisappearAfterHours] = useState<0 | 24 | 168>(0);
+  const [vaultNotice, setVaultNotice] = useState('');
   const [inputText, setInputText] = useState('');
   const [aiMode, setAiMode] = useState<'AI' | 'WIKI'>(() => {
     return (localStorage.getItem(`konnect_ai_mode_${myProfile.uid}`) as 'AI' | 'WIKI') || 'AI';
@@ -416,7 +440,7 @@ export default function ChatWindow({
   // Bot typing states
   const [orionTyping, setOrionTyping] = useState(false);
 
-  // Call session & Jitsi refs (uses Guifi quietly under the hood)
+  // Native Konnect WebRTC Call session & Mobile PiP refs
   const [callSession, setCallSession] = useState<{
     id: string;
     type: 'voice' | 'video';
@@ -431,14 +455,40 @@ export default function ChatWindow({
   const [isVideoMuted, setIsVideoMuted] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
-  const [jitsiSessionKey, setJitsiSessionKey] = useState(0);
+  const [callSessionNonce, setCallSessionNonce] = useState(0);
   const [callEngineState, setCallEngineState] = useState<'idle' | 'connecting' | 'joined' | 'reconnecting'>('idle');
   const [callEngineNotice, setCallEngineNotice] = useState('');
   const [remoteParticipantJoined, setRemoteParticipantJoined] = useState(false);
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
+  const [isPipActive, setIsPipActive] = useState(false);
+  const [showMobileAttachMenu, setShowMobileAttachMenu] = useState(false);
+  const [activeCallSignal, setActiveCallSignal] = useState<{
+    offer?: { type: string; sdp: string };
+    answer?: { type: string; sdp: string };
+    callerCandidates?: any[];
+    receiverCandidates?: any[];
+  } | null>(null);
 
   const callIntervalRef = useRef<any>(null);
   const callRingNode = useRef<any>(null);
-  const jitsiApiRef = useRef<any>(null);
+  const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const processedCandidatesRef = useRef<Set<string>>(new Set());
+  const pendingIceCandidatesRef = useRef<any[]>([]);
+  const offerCreatedForCallRef = useRef<string | null>(null);
+  const answerCreatedForCallRef = useRef<string | null>(null);
+
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pipIntervalRef = useRef<any>(null);
+  const wakeLockRef = useRef<any>(null);
+
   const callSessionRef = useRef(callSession);
   const callTimerRef = useRef(callTimer);
   const endingCallRef = useRef(false);
@@ -451,6 +501,9 @@ export default function ChatWindow({
 
   useEffect(() => {
     isSpeakerMutedRef.current = isSpeakerMuted;
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = isSpeakerMuted;
+    }
   }, [isSpeakerMuted]);
 
   useEffect(() => {
@@ -697,295 +750,466 @@ export default function ChatWindow({
     }
   };
 
-  // Helper to dynamically load Guifi External API with timeout & zero blocking errors
-  const loadJitsiScript = (domain: string): Promise<boolean> => {
-    return new Promise((resolve) => {
-      if ((window as any).JitsiMeetExternalAPI) {
-        resolve(true);
-        return;
+  // Notify parent when call state toggles so minimized mini window stays alive across tabs
+  useEffect(() => {
+    onCallActiveChange?.(!!callSession && callSession.status !== 'ended');
+  }, [callSession?.status, callSession?.id]);
+
+  // Attach live MediaStreams to visible video/audio tags whenever layout switches (full <-> mini)
+  const syncMediaElements = () => {
+    if (localVideoRef.current && localStreamRef.current) {
+      if (localVideoRef.current.srcObject !== localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
       }
-      const existing = document.getElementById('dynamic-jitsi-script');
-      if (existing) existing.remove();
-
-      let settled = false;
-      const done = (ok: boolean) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(ok);
-      };
-
-      const timer = setTimeout(() => done(!!(window as any).JitsiMeetExternalAPI), 10000);
-      const script = document.createElement('script');
-      script.id = 'dynamic-jitsi-script';
-      script.src = `https://${domain}/external_api.js`;
-      script.async = true;
-      script.onload = () => done(!!(window as any).JitsiMeetExternalAPI);
-      script.onerror = () => done(false);
-      document.head.appendChild(script);
-    });
+      localVideoRef.current.play?.().catch(() => {});
+    }
+    if (remoteVideoRef.current && remoteStreamRef.current) {
+      if (remoteVideoRef.current.srcObject !== remoteStreamRef.current) {
+        remoteVideoRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteVideoRef.current.play?.().catch(() => {});
+    }
+    if (remoteAudioRef.current && remoteStreamRef.current) {
+      if (remoteAudioRef.current.srcObject !== remoteStreamRef.current) {
+        remoteAudioRef.current.srcObject = remoteStreamRef.current;
+      }
+      remoteAudioRef.current.muted = isSpeakerMutedRef.current;
+      remoteAudioRef.current.play?.().catch(() => {});
+    }
   };
 
-  // Initialize Guifi call engine strictly as the silent WebRTC backend (Konnect UI stays on top)
+  useEffect(() => {
+    syncMediaElements();
+  }, [callSession?.status, callSession?.type, isCallMinimized, detachedMiniMode, hasRemoteVideo, isCallFullScreen]);
+
+  // Dual-camera canvas compositor + Mobile Picture-in-Picture launcher
+  const stopDualCamPiP = async () => {
+    if (pipIntervalRef.current) {
+      clearInterval(pipIntervalRef.current);
+      pipIntervalRef.current = null;
+    }
+    try {
+      if (document.pictureInPictureElement && document.pictureInPictureElement === pipVideoRef.current) {
+        await document.exitPictureInPicture();
+      }
+    } catch {}
+    if (pipVideoRef.current) {
+      const s = pipVideoRef.current.srcObject as MediaStream | null;
+      s?.getTracks().forEach((t) => t.stop());
+      pipVideoRef.current.srcObject = null;
+    }
+    setIsPipActive(false);
+  };
+
+  const ensureDualCamCompositor = () => {
+    const canvas = pipCanvasRef.current;
+    const pipVid = pipVideoRef.current;
+    if (!canvas || !pipVid) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    if (!pipIntervalRef.current) {
+      const drawFrame = () => {
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.fillStyle = '#050C18';
+        ctx.fillRect(0, 0, w, h);
+
+        const rVid = remoteVideoRef.current;
+        if (rVid && rVid.readyState >= 2 && rVid.videoWidth > 0) {
+          const scale = Math.max(w / rVid.videoWidth, h / rVid.videoHeight);
+          const dw = rVid.videoWidth * scale;
+          const dh = rVid.videoHeight * scale;
+          ctx.drawImage(rVid, (w - dw) / 2, (h - dh) / 2, dw, dh);
+        } else {
+          // Draw clean partner avatar circle when remote camera is off
+          ctx.fillStyle = '#0A192F';
+          ctx.beginPath();
+          ctx.arc(w / 2, h / 2 - 12, 54, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          ctx.fillStyle = '#E0F2FE';
+          ctx.font = 'bold 34px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const initial = (partnerProfile.displayName || 'K').charAt(0).toUpperCase();
+          ctx.fillText(initial, w / 2, h / 2 - 12);
+
+          ctx.fillStyle = '#7DD3FC';
+          ctx.font = '600 15px sans-serif';
+          ctx.fillText(partnerProfile.displayName.slice(0, 18), w / 2, h / 2 + 62);
+        }
+
+        // Corner self-view overlay (so user & caller remain visible together)
+        const lVid = localVideoRef.current;
+        if (lVid && lVid.readyState >= 2 && lVid.videoWidth > 0 && !isVideoMutedRef.current) {
+          const pw = 104;
+          const ph = 140;
+          const px = w - pw - 14;
+          const py = h - ph - 14;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 14);
+          ctx.clip();
+          const lScale = Math.max(pw / lVid.videoWidth, ph / lVid.videoHeight);
+          const ldw = lVid.videoWidth * lScale;
+          const ldh = lVid.videoHeight * lScale;
+          ctx.drawImage(lVid, px + (pw - ldw) / 2, py + (ph - ldh) / 2, ldw, ldh);
+          ctx.restore();
+
+          ctx.strokeStyle = '#38BDF8';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 14);
+          ctx.stroke();
+        }
+
+        // Subtle KONNECT badge
+        ctx.fillStyle = 'rgba(5, 12, 24, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(12, 12, 86, 26, 8);
+        ctx.fill();
+        ctx.fillStyle = '#7DD3FC';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('KONNECT', 22, 25);
+      };
+
+      drawFrame();
+      pipIntervalRef.current = setInterval(drawFrame, 42);
+    }
+
+    if (!pipVid.srcObject && typeof canvas.captureStream === 'function') {
+      const stream = canvas.captureStream(24);
+      pipVid.srcObject = stream;
+      pipVid.play?.().catch(() => {});
+    }
+  };
+
+  const enterMobilePiP = async () => {
+    if (!isMobileDevice()) return;
+    ensureDualCamCompositor();
+    const pipVid = pipVideoRef.current as any;
+    if (!pipVid) return;
+
+    try {
+      await pipVid.play?.();
+      if (document.pictureInPictureEnabled && typeof pipVid.requestPictureInPicture === 'function') {
+        if (document.pictureInPictureElement !== pipVid) {
+          await pipVid.requestPictureInPicture();
+        }
+        setIsPipActive(true);
+      } else if (typeof pipVid.webkitSetPresentationMode === 'function') {
+        pipVid.webkitSetPresentationMode('picture-in-picture');
+        setIsPipActive(true);
+      }
+    } catch {
+      // Fallback: keep in-app mini floating window open cleanly
+      onToggleMinimizeCall?.(true);
+    }
+  };
+
+  useEffect(() => {
+    const pipVid = pipVideoRef.current;
+    if (!pipVid) return;
+    const onLeavePip = () => setIsPipActive(false);
+    pipVid.addEventListener('leavepictureinpicture', onLeavePip);
+    return () => pipVid.removeEventListener('leavepictureinpicture', onLeavePip);
+  }, []);
+
+  // Keep mobile camera/audio alive when leaving browser (without clearing it) and trigger PiP on mobile
+  useEffect(() => {
+    if (callSession?.status !== 'connected' || callSession?.type !== 'video') return;
+    if (!isMobileDevice()) return;
+
+    ensureDualCamCompositor();
+
+    if ('mediaSession' in navigator) {
+      try {
+        (navigator.mediaSession as any).setActionHandler?.('enterpictureinpicture', () => {
+          enterMobilePiP();
+        });
+      } catch {}
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden && callSessionRef.current?.status === 'connected' && callSessionRef.current?.type === 'video') {
+        enterMobilePiP();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [callSession?.status, callSession?.type, partnerProfile.displayName]);
+
+  const cleanupRtcEngine = () => {
+    stopDualCamPiP();
+    if (wakeLockRef.current) {
+      try {
+        wakeLockRef.current.release?.();
+      } catch {}
+      wakeLockRef.current = null;
+    }
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    }
+    if (peerConnectionRef.current) {
+      try {
+        peerConnectionRef.current.ontrack = null;
+        peerConnectionRef.current.onicecandidate = null;
+        peerConnectionRef.current.onconnectionstatechange = null;
+        peerConnectionRef.current.close();
+      } catch {}
+      peerConnectionRef.current = null;
+    }
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+    }
+    if (remoteStreamRef.current) {
+      remoteStreamRef.current.getTracks().forEach((t) => t.stop());
+      remoteStreamRef.current = null;
+    }
+    processedCandidatesRef.current.clear();
+    pendingIceCandidatesRef.current = [];
+    offerCreatedForCallRef.current = null;
+    answerCreatedForCallRef.current = null;
+    setHasRemoteVideo(false);
+    setIsScreenSharing(false);
+  };
+
+  // Native Konnect WebRTC call engine (zero external links)
   useEffect(() => {
     let active = true;
-    let retryTimer: any = null;
 
-    if (callSession?.status === 'connected' && callSession.roomId) {
-      const container = document.getElementById('jitsi-container');
-      if (container) {
-        const startGuifiBackend = async () => {
-          if (!active) return;
-          setCallEngineState('connecting');
-          setCallEngineNotice('');
-          setRemoteParticipantJoined(false);
+    if (callSession?.status === 'connected' && callSession.id) {
+      const startNativeCall = async () => {
+        cleanupRtcEngine();
+        if (!active) return;
 
-          if (jitsiApiRef.current) {
+        setCallEngineState('connecting');
+        setCallEngineNotice('');
+        setRemoteParticipantJoined(false);
+
+        const wantsVideo = callSessionRef.current?.type === 'video';
+        setIsMicMuted(false);
+        setIsVideoMuted(!wantsVideo);
+        setIsSpeakerMuted(false);
+
+        let localStream: MediaStream | null = null;
+        try {
+          localStream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: wantsVideo ? { facingMode: cameraFacing } : false,
+          });
+        } catch {
+          if (wantsVideo) {
             try {
-              jitsiApiRef.current.dispose();
-            } catch {}
-            jitsiApiRef.current = null;
-          }
-          container.innerHTML = '';
-
-          const guifiDomain = 'meet.guifi.net';
-          let scriptReady = !!(window as any).JitsiMeetExternalAPI;
-          if (!scriptReady) {
-            scriptReady = await loadJitsiScript(guifiDomain);
-          }
-
-          if (!scriptReady || !active) {
-            if (active) {
-              setCallEngineState('reconnecting');
-              setCallEngineNotice('Connecting to call server... tap Retry if blocked by network.');
-            }
-            return;
-          }
-
-          try {
-            const initialVoiceOnly = callSessionRef.current?.type === 'voice';
-            setIsMicMuted(false);
-            setIsVideoMuted(initialVoiceOnly);
-            setIsSpeakerMuted(false);
-            setIsScreenSharing(false);
-
-            const safeRoomName = callSession.roomId!.replace(/[^a-zA-Z0-9]/g, '');
-            const options = {
-              roomName: safeRoomName,
-              width: '100%',
-              height: '100%',
-              parentNode: container,
-              configOverwrite: {
-                prejoinPageEnabled: false,
-                prejoinConfig: { enabled: false },
-                disableBeforeUnload: true,
-                disableProfile: true,
-                readOnlyName: true,
-                startWithVideoMuted: initialVoiceOnly,
-                startWithAudioMuted: false,
-                disableDeepLinking: true,
-                enableWelcomePage: false,
-                hideLobbyButton: true,
-                requireDisplayName: false,
-                enableClosePage: false,
-                hideWatermark: true,
-                disableModeratorIndicator: true,
-                hideConferenceSubject: true,
-                hideConferenceTimer: true,
-                hideParticipantsStats: true,
-                disableInviteFunctions: true,
-                disableReactions: true,
-                disablePolls: true,
-                disableChat: true,
-                notifications: [],
-                toolbarButtons: [],
-                lobby: { enabled: false },
-                maxMeetingDuration: 86400,
-                p2p: { enabled: true, preferH264: true },
-                chromeExtensionBanner: { preventShow: true },
-                logoClickUrl: '',
-                logoImageUrl: '',
-                logoWidth: 0,
-                logoHeight: 0,
-              },
-              interfaceConfigOverwrite: {
-                filmStripOnly: false,
-                DEFAULT_BACKGROUND: '#000000',
-                SHOW_JITSI_WATERMARK: false,
-                SHOW_BRAND_WATERMARK: false,
-                SHOW_WATERMARK_FOR_GUESTS: false,
-                SHOW_POWERED_BY: false,
-                DISPLAY_WELCOME_FOOTER: false,
-                HIDE_INVITE_MORE_HEADER: true,
-                HIDE_DEEP_LINKING_LOGO: true,
-                HIDE_KICK_BUTTON_FOR_GUESTS: true,
-                MOBILE_APP_PROMO: false,
-                TOOLBAR_ALWAYS_VISIBLE: false,
-                DISABLE_FOCUS_INDICATOR: true,
-                DISABLE_VIDEO_BACKGROUND: true,
-                JITSI_WATERMARK_LINK: '',
-                BRAND_WATERMARK_LINK: '',
-                APP_NAME: 'Konnect',
-                NATIVE_APP_NAME: 'Konnect',
-                PROVIDER_NAME: 'Oxa Studios',
-              },
-              userInfo: {
-                displayName: myProfile.displayName,
-                email: `${myProfile.username}@oxastudios.app`,
-                avatarUrl: myProfile.photoURL,
-              },
-            };
-
-            const api = new (window as any).JitsiMeetExternalAPI(guifiDomain, options);
-            jitsiApiRef.current = api;
-
-            setTimeout(() => {
-              if (!active || !jitsiApiRef.current) return;
-              try {
-                const iframe = jitsiApiRef.current.getIFrame?.();
-                if (iframe) {
-                  iframe.setAttribute(
-                    'allow',
-                    'camera *; microphone *; display-capture *; autoplay *; clipboard-write *; fullscreen *'
-                  );
-                  iframe.setAttribute('allowusermedia', 'true');
-                  iframe.setAttribute('allowfullscreen', 'true');
-                  iframe.style.width = '100%';
-                  iframe.style.height = '100%';
-                  iframe.style.border = '0';
-                }
-              } catch {}
-            }, 80);
-
-            api.addEventListener('videoConferenceJoined', () => {
-              if (!active) return;
-              setCallEngineState('joined');
-              setCallEngineNotice('');
-              try {
-                const count = api.getNumberOfParticipants?.() || 1;
-                if (count > 1) setRemoteParticipantJoined(true);
-              } catch {}
-            });
-
-            api.addEventListener('participantJoined', () => {
-              if (!active) return;
-              setRemoteParticipantJoined(true);
-              if (isSpeakerMutedRef.current) {
-                try {
-                  const parts = api.getParticipantsInfo?.() || [];
-                  parts.forEach((p: any) => {
-                    if (p?.participantId) {
-                      api.executeCommand('setParticipantVolume', p.participantId, 0);
-                    }
-                  });
-                } catch {}
-              }
-            });
-
-            api.addEventListener('participantLeft', () => {
-              if (!active) return;
-              try {
-                const count = api.getNumberOfParticipants?.() || 1;
-                if (count <= 1) setRemoteParticipantJoined(false);
-              } catch {}
-            });
-
-            api.addEventListener('audioMuteStatusChanged', (e: any) => {
-              if (active && e && typeof e.muted === 'boolean') {
-                setIsMicMuted(e.muted);
-              }
-            });
-
-            api.addEventListener('videoMuteStatusChanged', (e: any) => {
-              if (active && e && typeof e.muted === 'boolean') {
-                setIsVideoMuted(e.muted);
-              }
-            });
-
-            api.addEventListener('screenSharingStatusChanged', (e: any) => {
-              if (active && e && typeof e.on === 'boolean') {
-                setIsScreenSharing(e.on);
-              }
-            });
-
-            api.addEventListener('cameraError', () => {
-              if (active && callSessionRef.current?.type === 'video') {
-                setCallEngineNotice('Camera unavailable — continuing with audio.');
-              }
-            });
-
-            api.addEventListener('micError', () => {
+              localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
               if (active) {
-                setCallEngineNotice('Allow microphone access in browser settings and tap Retry.');
+                setIsVideoMuted(true);
+                setCallEngineNotice('Camera unavailable — continuing with voice.');
               }
-            });
-
-            api.addEventListener('errorOccurred', (e: any) => {
-              if (!active) return;
-              const errName = e?.error?.name || '';
-              if (errName.includes('permission') || errName.includes('NotAllowed')) {
-                setCallEngineNotice('Microphone/camera permission needed. Allow access and tap Retry.');
-              } else if (errName.includes('connection') || errName.includes('conference')) {
-                setCallEngineState('reconnecting');
-                retryTimer = setTimeout(() => {
-                  if (active && callSessionRef.current?.status === 'connected') {
-                    setJitsiSessionKey((k) => k + 1);
-                  }
-                }, 2500);
+            } catch {
+              if (active) {
+                setCallEngineNotice('Microphone permission needed. Allow access and tap Retry.');
               }
-            });
-
-            api.addEventListener('readyToClose', () => {
-              if (active) endCall();
-            });
-            api.addEventListener('videoConferenceLeft', () => {
-              if (active) endCall();
-            });
-            api.addEventListener('fullScreenChanged', (e: any) => {
-              if (active && e && typeof e.enabled === 'boolean') {
-                setIsCallFullScreen(e.enabled);
-              }
-            });
-          } catch (e) {
-            console.warn('Guifi backend initialization warning:', e);
-            if (active) {
-              setCallEngineState('reconnecting');
-              setCallEngineNotice('Reconnecting audio/video line...');
             }
+          } else if (active) {
+            setCallEngineNotice('Microphone permission needed. Allow access and tap Retry.');
+          }
+        }
+
+        if (!active) {
+          localStream?.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        localStreamRef.current = localStream;
+        const remoteStream = new MediaStream();
+        remoteStreamRef.current = remoteStream;
+
+        const pc = new RTCPeerConnection(RTC_ICE_SERVERS);
+        peerConnectionRef.current = pc;
+
+        if (localStream) {
+          localStream.getTracks().forEach((track) => {
+            pc.addTrack(track, localStream!);
+          });
+        }
+
+        syncMediaElements();
+
+        pc.ontrack = (event) => {
+          if (!active) return;
+          const incomingStream = event.streams?.[0];
+          if (incomingStream) {
+            incomingStream.getTracks().forEach((track) => {
+              if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
+                remoteStream.addTrack(track);
+              }
+              if (track.kind === 'video') {
+                setHasRemoteVideo(true);
+              }
+            });
+          } else if (event.track) {
+            if (!remoteStream.getTracks().some((t) => t.id === event.track.id)) {
+              remoteStream.addTrack(event.track);
+            }
+            if (event.track.kind === 'video') {
+              setHasRemoteVideo(true);
+            }
+          }
+          setRemoteParticipantJoined(true);
+          setCallEngineState('joined');
+          setCallEngineNotice('');
+          syncMediaElements();
+        };
+
+        const isCaller = callSessionRef.current?.callerId === myProfile.uid;
+        pc.onicecandidate = (event) => {
+          if (!event.candidate || !active) return;
+          const candPayload = event.candidate.toJSON();
+          const fieldName = isCaller ? 'activeCall.callerCandidates' : 'activeCall.receiverCandidates';
+          updateDoc(doc(db, 'chats', chatId), {
+            [fieldName]: arrayUnion(candPayload),
+          }).catch(() => {});
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (!active) return;
+          if (pc.connectionState === 'connected') {
+            setCallEngineState('joined');
+            setRemoteParticipantJoined(true);
+            setCallEngineNotice('');
+          } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+            setCallEngineState('reconnecting');
+            setCallEngineNotice('Reconnecting encrypted call line...');
           }
         };
 
-        startGuifiBackend();
-      }
+        if (isMobileDevice() && 'wakeLock' in navigator) {
+          try {
+            wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
+          } catch {}
+        }
+
+        if (wantsVideo && isMobileDevice()) {
+          ensureDualCamCompositor();
+        }
+
+        if (isCaller && offerCreatedForCallRef.current !== callSession.id) {
+          offerCreatedForCallRef.current = callSession.id;
+          try {
+            const offer = await pc.createOffer({
+              offerToReceiveAudio: true,
+              offerToReceiveVideo: true,
+            });
+            await pc.setLocalDescription(offer);
+            await updateDoc(doc(db, 'chats', chatId), {
+              'activeCall.offer': { type: offer.type, sdp: offer.sdp },
+            });
+            setCallEngineState('joined');
+          } catch (err) {
+            console.warn('Offer setup warning:', err);
+          }
+        } else {
+          setCallEngineState('joined');
+        }
+      };
+
+      startNativeCall();
 
       return () => {
         active = false;
-        if (retryTimer) clearTimeout(retryTimer);
-        if (jitsiApiRef.current) {
-          try {
-            jitsiApiRef.current.dispose();
-          } catch {}
-          jitsiApiRef.current = null;
-        }
+        cleanupRtcEngine();
       };
     } else {
+      cleanupRtcEngine();
       setCallEngineState('idle');
       setCallEngineNotice('');
       setRemoteParticipantJoined(false);
     }
-  }, [callSession?.status, callSession?.roomId, jitsiSessionKey]);
+  }, [callSession?.status, callSession?.id, callSessionNonce]);
 
-  // Sync video mute state automatically when callSession.type switches between voice <-> video
+  // Process incoming WebRTC offer / answer / ICE candidates from Firestore snapshot
   useEffect(() => {
-    if (callSession?.status !== 'connected' || !jitsiApiRef.current) return;
-    const wantVideoOff = callSession.type === 'voice';
-    if (wantVideoOff !== isVideoMutedRef.current) {
+    const pc = peerConnectionRef.current;
+    if (!pc || !callSession || callSession.status !== 'connected' || !activeCallSignal) return;
+
+    const isCaller = callSession.callerId === myProfile.uid;
+
+    const applySignaling = async () => {
       try {
-        jitsiApiRef.current.executeCommand('toggleVideo');
-        setIsVideoMuted(wantVideoOff);
-      } catch {}
-    }
-  }, [callSession?.type, callSession?.status]);
+        if (!isCaller && activeCallSignal.offer && !pc.currentRemoteDescription) {
+          await pc.setRemoteDescription(new RTCSessionDescription(activeCallSignal.offer as RTCSessionDescriptionInit));
+          if (answerCreatedForCallRef.current !== callSession.id) {
+            answerCreatedForCallRef.current = callSession.id;
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await updateDoc(doc(db, 'chats', chatId), {
+              'activeCall.answer': { type: answer.type, sdp: answer.sdp },
+            });
+          }
+        } else if (isCaller && activeCallSignal.answer && !pc.currentRemoteDescription) {
+          await pc.setRemoteDescription(new RTCSessionDescription(activeCallSignal.answer as RTCSessionDescriptionInit));
+        }
+
+        const remoteCandidates = isCaller
+          ? activeCallSignal.receiverCandidates || []
+          : activeCallSignal.callerCandidates || [];
+
+        for (const cand of remoteCandidates) {
+          const key = JSON.stringify(cand);
+          if (!processedCandidatesRef.current.has(key)) {
+            processedCandidatesRef.current.add(key);
+            if (pc.remoteDescription) {
+              await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+            } else {
+              pendingIceCandidatesRef.current.push(cand);
+            }
+          }
+        }
+
+        if (pc.remoteDescription && pendingIceCandidatesRef.current.length > 0) {
+          const queued = [...pendingIceCandidatesRef.current];
+          pendingIceCandidatesRef.current = [];
+          for (const qCand of queued) {
+            await pc.addIceCandidate(new RTCIceCandidate(qCand)).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.warn('WebRTC signaling sync warning:', err);
+      }
+    };
+
+    applySignaling();
+  }, [activeCallSignal, callSession?.status, callSession?.id, callEngineState]);
+
+  // Mark Oxa Studios updates read when opened
+  useEffect(() => {
+    if (!isOfficialChannelUid(partnerProfile.uid)) return;
+    const localOxaKey = `konnect_local_chat_oxa-studios_${myProfile.uid}`;
+    try {
+      const stored = localStorage.getItem(localOxaKey);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed?.unreadCount?.[myProfile.uid] > 0) {
+          parsed.unreadCount[myProfile.uid] = 0;
+          localStorage.setItem(localOxaKey, JSON.stringify(parsed));
+          window.dispatchEvent(new Event('storage'));
+        }
+      }
+    } catch {}
+  }, [chatId, partnerProfile.uid, myProfile.uid]);
 
   // Read messages and mark read
   useEffect(() => {
@@ -1108,6 +1332,8 @@ export default function ChatWindow({
         const data = snapshot.data();
         setTypingUsers(data?.typing || {});
         setPinnedMessage(data?.pinnedMessage || null);
+        const timerHrs = Number(data?.disappearAfterHours) || 0;
+        setDisappearAfterHours(timerHrs === 24 || timerHrs === 168 ? timerHrs : 0);
         if (data?.isGroup) setCurrentGroupData(data);
 
         const activeCall = data?.activeCall;
@@ -1120,6 +1346,12 @@ export default function ChatWindow({
             roomId: activeCall.roomId,
             callerId: activeCall.callerId,
             receiverId: activeCall.receiverId,
+          });
+          setActiveCallSignal({
+            offer: activeCall.offer,
+            answer: activeCall.answer,
+            callerCandidates: activeCall.callerCandidates || [],
+            receiverCandidates: activeCall.receiverCandidates || [],
           });
 
           if (activeCall.status === 'connected') {
@@ -1184,9 +1416,11 @@ export default function ChatWindow({
             callIntervalRef.current = null;
           }
           setCallSession(null);
+          setActiveCallSignal(null);
           setCallEngineState('idle');
           setCallEngineNotice('');
           setRemoteParticipantJoined(false);
+          onToggleMinimizeCall?.(false);
         }
       },
       (error) => {
@@ -1452,6 +1686,66 @@ export default function ChatWindow({
     URL.revokeObjectURL(url);
   };
 
+  const handleSetDisappearTimer = async (hours: 0 | 24 | 168) => {
+    if (isBotUid(partnerProfile.uid) || isSavedVault) return;
+    setDisappearAfterHours(hours);
+    try {
+      await updateDoc(doc(db, 'chats', chatId), {
+        disappearAfterHours: hours,
+      });
+    } catch (err) {
+      console.error('Could not update disappearing timer:', err);
+      setActionError('Could not update disappearing messages setting.');
+    }
+  };
+
+  const handleSaveToVault = async (msg: Message) => {
+    const vaultChatId = `saved_${myProfile.uid}`;
+    try {
+      const vaultRef = doc(db, 'chats', vaultChatId);
+      const vaultSnap = await getDoc(vaultRef);
+      const preview =
+        msg.type === 'image' ? 'Saved photo' : msg.type === 'voice' ? `Voice note (${msg.duration || 0}s)` : msg.text;
+      if (!vaultSnap.exists()) {
+        await setDoc(vaultRef, {
+          isSavedVault: true,
+          participants: [myProfile.uid],
+          createdAt: new Date(),
+          lastMessage: {
+            text: preview.slice(0, 80),
+            senderId: myProfile.uid,
+            timestamp: new Date(),
+          },
+          unreadCount: { [myProfile.uid]: 0 },
+        });
+      } else {
+        await updateDoc(vaultRef, {
+          lastMessage: {
+            text: preview.slice(0, 80),
+            senderId: myProfile.uid,
+            timestamp: new Date(),
+          },
+        });
+      }
+      await addDoc(collection(db, 'chats', vaultChatId, 'messages'), {
+        senderId: myProfile.uid,
+        receiverId: myProfile.uid,
+        senderName: myProfile.displayName,
+        text: msg.text || (msg.type === 'image' ? 'Saved photo' : `Voice note (${msg.duration || 0}s)`),
+        timestamp: serverTimestamp() || new Date(),
+        type: msg.type === 'call_log' ? 'text' : msg.type,
+        ...(msg.mediaUrl ? { mediaUrl: msg.mediaUrl } : {}),
+        ...(msg.duration ? { duration: msg.duration } : {}),
+        read: true,
+      });
+      setVaultNotice('Saved to your Personal Cloud Vault');
+      setTimeout(() => setVaultNotice(''), 2400);
+    } catch (err) {
+      console.error('Could not save to vault:', err);
+      setActionError('Could not save message to Vault.');
+    }
+  };
+
   const sendMessagePayload = async (
     text: string,
     type: Message['type'],
@@ -1528,10 +1822,10 @@ export default function ChatWindow({
           timestamp: new Date(),
           senderId: myProfile.uid,
         },
-        [`unreadCount.${partnerProfile.uid}`]: increment(1),
+        ...(isSavedVault ? {} : { [`unreadCount.${partnerProfile.uid}`]: increment(1) }),
       });
 
-      if (!partnerProfile.isGroup) {
+      if (!partnerProfile.isGroup && !isSavedVault) {
         sendPushToUser(
           partnerProfile.uid,
           myProfile.displayName,
@@ -1829,10 +2123,13 @@ export default function ChatWindow({
       roomId: uniqueRoomId,
       callerId: myProfile.uid,
       receiverId: partnerProfile.uid,
+      callerCandidates: [],
+      receiverCandidates: [],
     };
 
     try {
       endingCallRef.current = false;
+      onToggleMinimizeCall?.(false);
       setCallEngineState('idle');
       setCallEngineNotice('');
       await updateDoc(doc(db, 'chats', chatId), { activeCall: callPayload });
@@ -1866,12 +2163,8 @@ export default function ChatWindow({
         clearInterval(callIntervalRef.current);
         callIntervalRef.current = null;
       }
-      if (jitsiApiRef.current) {
-        try {
-          jitsiApiRef.current.dispose();
-        } catch {}
-        jitsiApiRef.current = null;
-      }
+
+      cleanupRtcEngine();
 
       const currentSession = callSessionRef.current;
       const elapsedSeconds = callTimerRef.current;
@@ -1904,6 +2197,7 @@ export default function ChatWindow({
       }
     } finally {
       setIsCallFullScreen(false);
+      onToggleMinimizeCall?.(false);
       setIsMicMuted(false);
       setIsVideoMuted(false);
       setIsScreenSharing(false);
@@ -1911,6 +2205,7 @@ export default function ChatWindow({
       setCallEngineState('idle');
       setCallEngineNotice('');
       setRemoteParticipantJoined(false);
+      setActiveCallSignal(null);
       setCallSession(null);
     }
   };
@@ -1932,44 +2227,131 @@ export default function ChatWindow({
   };
 
   const toggleCallMic = () => {
-    if (jitsiApiRef.current) {
-      try {
-        jitsiApiRef.current.executeCommand('toggleAudio');
-      } catch {}
-    }
-    setIsMicMuted((prev) => !prev);
+    setIsMicMuted((prev) => {
+      const next = !prev;
+      localStreamRef.current?.getAudioTracks().forEach((t) => {
+        t.enabled = !next;
+      });
+      return next;
+    });
   };
 
-  const toggleCallVideo = () => {
-    if (jitsiApiRef.current) {
+  const toggleCallVideo = async () => {
+    const nextMuted = !isVideoMuted;
+    const videoTracks = localStreamRef.current?.getVideoTracks() || [];
+    if (videoTracks.length > 0) {
+      videoTracks.forEach((t) => {
+        t.enabled = !nextMuted;
+      });
+      setIsVideoMuted(nextMuted);
+    } else if (!nextMuted) {
       try {
-        jitsiApiRef.current.executeCommand('toggleVideo');
-      } catch {}
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: cameraFacing },
+        });
+        const newTrack = camStream.getVideoTracks()[0];
+        if (newTrack && localStreamRef.current) {
+          localStreamRef.current.addTrack(newTrack);
+          const pc = peerConnectionRef.current;
+          if (pc) {
+            const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+            if (sender) {
+              await sender.replaceTrack(newTrack);
+            } else {
+              pc.addTrack(newTrack, localStreamRef.current);
+              const offer = await pc.createOffer();
+              await pc.setLocalDescription(offer);
+              await updateDoc(doc(db, 'chats', chatId), {
+                'activeCall.offer': { type: offer.type, sdp: offer.sdp },
+              });
+            }
+          }
+          setIsVideoMuted(false);
+          syncMediaElements();
+        }
+      } catch {
+        setCallEngineNotice('Camera permission needed to turn on video.');
+      }
+    } else {
+      setIsVideoMuted(nextMuted);
     }
-    setIsVideoMuted((prev) => !prev);
   };
 
-  const toggleCallScreenShare = () => {
-    if (jitsiApiRef.current) {
-      try {
-        jitsiApiRef.current.executeCommand('toggleShareScreen');
-      } catch {}
+  const flipMobileCamera = async () => {
+    const nextFacing = cameraFacing === 'user' ? 'environment' : 'user';
+    setCameraFacing(nextFacing);
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: nextFacing },
+      });
+      const newTrack = newStream.getVideoTracks()[0];
+      if (!newTrack) return;
+
+      const oldTracks = localStreamRef.current?.getVideoTracks() || [];
+      oldTracks.forEach((t) => {
+        localStreamRef.current?.removeTrack(t);
+        t.stop();
+      });
+      localStreamRef.current?.addTrack(newTrack);
+
+      const sender = peerConnectionRef.current?.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) {
+        await sender.replaceTrack(newTrack);
+      }
+      syncMediaElements();
+    } catch {
+      setCallEngineNotice('Could not switch camera on this device.');
     }
-    setIsScreenSharing((prev) => !prev);
+  };
+
+  const toggleCallScreenShare = async () => {
+    const pc = peerConnectionRef.current;
+    if (!pc) return;
+
+    if (isScreenSharing) {
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+      const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender && camTrack) {
+        await sender.replaceTrack(camTrack).catch(() => {});
+      }
+      setIsScreenSharing(false);
+      syncMediaElements();
+      return;
+    }
+
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const screenTrack = displayStream.getVideoTracks()[0];
+      if (!screenTrack) return;
+      screenStreamRef.current = displayStream;
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) {
+        await sender.replaceTrack(screenTrack);
+      } else if (localStreamRef.current) {
+        pc.addTrack(screenTrack, displayStream);
+      }
+      setIsScreenSharing(true);
+      screenTrack.onended = () => {
+        setIsScreenSharing(false);
+        const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+        const vSender = peerConnectionRef.current?.getSenders().find((s) => s.track?.kind === 'video');
+        if (vSender && camTrack) {
+          vSender.replaceTrack(camTrack).catch(() => {});
+        }
+      };
+    } catch {
+      setCallEngineNotice('Screen sharing was cancelled.');
+    }
   };
 
   const toggleCallSpeaker = () => {
     setIsSpeakerMuted((prev) => {
       const next = !prev;
-      try {
-        const api = jitsiApiRef.current;
-        const parts = api?.getParticipantsInfo?.() || [];
-        parts.forEach((p: any) => {
-          if (p?.participantId) {
-            api.executeCommand('setParticipantVolume', p.participantId, next ? 0 : 1);
-          }
-        });
-      } catch {}
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.muted = next;
+      }
       return next;
     });
   };
@@ -1977,6 +2359,9 @@ export default function ChatWindow({
   const switchToVideoCall = async () => {
     try {
       await updateDoc(doc(db, 'chats', chatId), { 'activeCall.type': 'video' });
+      if (isVideoMuted) {
+        await toggleCallVideo();
+      }
     } catch (e) {
       console.warn('Could not switch to video:', e);
     }
@@ -1985,6 +2370,10 @@ export default function ChatWindow({
   const switchToVoiceCall = async () => {
     try {
       setIsCallFullScreen(false);
+      localStreamRef.current?.getVideoTracks().forEach((t) => {
+        t.enabled = false;
+      });
+      setIsVideoMuted(true);
       await updateDoc(doc(db, 'chats', chatId), { 'activeCall.type': 'voice' });
     } catch (e) {
       console.warn('Could not switch to voice:', e);
@@ -2084,13 +2473,26 @@ export default function ChatWindow({
     .padStart(2, '0')}:${(callTimer % 60).toString().padStart(2, '0')}`;
 
   return (
-    <motion.div
-      key={chatId}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.2 }}
-      className={`flex-1 flex h-full ${canvasCls} relative overflow-hidden`}
-    >
+    <>
+      {/* Persistent Remote Audio & Mobile Dual-Camera PiP Compositor */}
+      <audio ref={remoteAudioRef} autoPlay playsInline muted={isSpeakerMuted} className="hidden" />
+      <canvas ref={pipCanvasRef} width={360} height={480} className="hidden" />
+      <video
+        ref={pipVideoRef}
+        muted
+        playsInline
+        autoPlay
+        className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
+      />
+
+      {!detachedMiniMode && (
+        <motion.div
+          key={chatId}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.2 }}
+          className={`flex-1 flex h-full ${canvasCls} relative overflow-hidden`}
+        >
       {/* MAIN THREAD */}
       <div
         className="flex-1 flex flex-col h-full min-w-0 relative"
@@ -2191,7 +2593,7 @@ export default function ChatWindow({
                 if (showSearch) setSearchText('');
               }}
               title="Search messages"
-              className={iconBtnCls(showSearch)}
+              className={`${iconBtnCls(showSearch)} hidden sm:inline-flex`}
             >
               <Search className="w-4 h-4" />
             </button>
@@ -2207,7 +2609,7 @@ export default function ChatWindow({
                 }
               }}
               title="Starred messages"
-              className={iconBtnCls(showMediaGrid && mediaDrawerTab === 'starred')}
+              className={`${iconBtnCls(showMediaGrid && mediaDrawerTab === 'starred')} hidden sm:inline-flex`}
             >
               <Star className="w-4 h-4" />
             </button>
@@ -2228,7 +2630,7 @@ export default function ChatWindow({
               <ImageIcon className="w-4 h-4" />
             </button>
 
-            {!partnerProfile.isGroup && !isBotUid(partnerProfile.uid) && (
+            {!partnerProfile.isGroup && !isBotUid(partnerProfile.uid) && !isSavedVault && (
               <>
                 <button
                   onClick={() => startCall('voice')}
@@ -2259,6 +2661,30 @@ export default function ChatWindow({
             </button>
           </div>
         </header>
+
+        {/* DISAPPEARING MESSAGES NOTICE */}
+        {disappearAfterHours > 0 && !isSavedVault && !isBotUid(partnerProfile.uid) && (
+          <div
+            className={`px-3 md:px-5 py-1.5 border-b flex items-center justify-between gap-2 text-[11px] flex-shrink-0 ${
+              isLight ? 'bg-sky-50/75 border-sky-200 text-sky-700' : 'bg-[#0A192F]/80 border-sky-900/70 text-sky-300'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 font-medium truncate">
+              <Timer className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>
+                Disappearing messages active · Auto-hides after{' '}
+                {disappearAfterHours === 24 ? '24 hours' : '7 days'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPartnerProfileDrawer(true)}
+              className="font-semibold underline shrink-0 cursor-pointer"
+            >
+              Manage
+            </button>
+          </div>
+        )}
 
         {/* PINNED MESSAGE BANNER */}
         {pinnedMessage && (
@@ -2406,6 +2832,14 @@ export default function ChatWindow({
         >
           {messages
             .filter((m) => {
+              if (disappearAfterHours > 0 && !isSavedVault && !isBotUid(partnerProfile.uid)) {
+                const ts = m.timestamp?.toDate
+                  ? m.timestamp.toDate().getTime()
+                  : m.timestamp
+                    ? new Date(m.timestamp).getTime()
+                    : Date.now();
+                if (Date.now() - ts > disappearAfterHours * 3600 * 1000) return false;
+              }
               if (!searchText || searchMode === 'highlight') return true;
               return (m.text || '').toLowerCase().includes(searchText.toLowerCase());
             })
@@ -2748,6 +3182,20 @@ export default function ChatWindow({
                           <Star className={`w-3.5 h-3.5 ${isStarredByMe ? 'fill-amber-400' : ''}`} />
                         </button>
 
+                        {!isSavedVault && msg.type !== 'call_log' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSaveToVault(msg);
+                              setActiveReactionPickerId(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-sky-400 transition cursor-pointer"
+                            title="Save to Cloud Vault"
+                          >
+                            <Bookmark className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
                         {!isBotUid(partnerProfile.uid) && (
                           <button
                             type="button"
@@ -2890,6 +3338,19 @@ export default function ChatWindow({
           </div>
         )}
 
+        {/* VAULT SAVE CONFIRMATION */}
+        {vaultNotice && (
+          <div className="px-4 py-2 bg-sky-400/15 border-t border-sky-400/25 text-sky-500 dark:text-sky-300 text-xs font-medium flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <Bookmark className="w-3.5 h-3.5" />
+              <span>{vaultNotice}</span>
+            </span>
+            <button onClick={() => setVaultNotice('')} className="cursor-pointer">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* ACTION ERROR BANNER */}
         {actionError && (
           <div className="px-4 py-2 bg-rose-500/10 border-t border-rose-500/20 text-rose-500 text-xs flex items-center justify-between">
@@ -2902,7 +3363,7 @@ export default function ChatWindow({
 
         {/* MESSAGE COMPOSER */}
         <div
-          className={`px-3 sm:px-4 py-3 border-t flex flex-col gap-2 z-10 flex-shrink-0 ${
+          className={`px-3 sm:px-4 py-3 pb-safe border-t flex flex-col gap-2 z-10 flex-shrink-0 relative ${
             isLight ? 'bg-white border-sky-200' : 'bg-[#050C18] border-sky-900/70'
           }`}
         >
@@ -3024,12 +3485,65 @@ export default function ChatWindow({
 
               {!isBotUid(partnerProfile.uid) && (
                 <>
+                  {/* Mobile compact + menu for Photo & Poll */}
+                  <div className="relative sm:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileAttachMenu((v) => !v)}
+                      title="Attach photo or poll"
+                      className={`min-h-[42px] min-w-[42px] p-2.5 rounded-xl border transition cursor-pointer flex items-center justify-center ${
+                        showMobileAttachMenu
+                          ? 'bg-sky-400 border-sky-400 text-slate-950'
+                          : isLight
+                            ? 'bg-[#F3FAFF] border-sky-200 text-slate-600'
+                            : 'bg-black border-sky-900/70 text-slate-300'
+                      }`}
+                    >
+                      <Plus className={`w-4 h-4 transition-transform ${showMobileAttachMenu ? 'rotate-45' : ''}`} />
+                    </button>
+
+                    {showMobileAttachMenu && (
+                      <div
+                        className={`absolute bottom-14 left-0 z-30 rounded-2xl border p-1.5 shadow-xl flex flex-col gap-1 min-w-[145px] ${surfaceCls}`}
+                      >
+                        <button
+                          type="button"
+                          disabled={uploadingImage}
+                          onClick={() => {
+                            setShowMobileAttachMenu(false);
+                            imageInputRef.current?.click();
+                          }}
+                          className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                            isLight ? 'hover:bg-sky-50 text-slate-800' : 'hover:bg-[#0A192F] text-slate-100'
+                          }`}
+                        >
+                          <Paperclip className="w-4 h-4 text-sky-400" />
+                          <span>Send Photo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMobileAttachMenu(false);
+                            setShowPollModal(true);
+                          }}
+                          className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                            isLight ? 'hover:bg-sky-50 text-slate-800' : 'hover:bg-[#0A192F] text-slate-100'
+                          }`}
+                        >
+                          <BarChart3 className="w-4 h-4 text-sky-400" />
+                          <span>Create Poll</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Desktop inline Photo & Poll buttons */}
                   <button
                     type="button"
                     disabled={uploadingImage}
                     onClick={() => imageInputRef.current?.click()}
                     title="Send photo (or drag & paste)"
-                    className={`p-2.5 rounded-xl border transition cursor-pointer ${
+                    className={`hidden sm:inline-flex p-2.5 rounded-xl border transition cursor-pointer ${
                       isLight
                         ? 'bg-[#F3FAFF] border-sky-200 text-slate-500 hover:text-sky-700'
                         : 'bg-black border-sky-900/70 text-slate-400 hover:text-sky-300'
@@ -3041,7 +3555,7 @@ export default function ChatWindow({
                     type="button"
                     onClick={() => setShowPollModal(true)}
                     title="Create live poll"
-                    className={`p-2.5 rounded-xl border transition cursor-pointer ${
+                    className={`hidden sm:inline-flex p-2.5 rounded-xl border transition cursor-pointer ${
                       isLight
                         ? 'bg-[#F3FAFF] border-sky-200 text-slate-500 hover:text-sky-700'
                         : 'bg-black border-sky-900/70 text-slate-400 hover:text-sky-300'
@@ -3128,18 +3642,20 @@ export default function ChatWindow({
           )}
         </div>
 
-        {/* NATIVE KONNECT CALL UI (Guifi runs silently as the chromeless WebRTC backend) */}
+        {/* NATIVE KONNECT WEBRTC CALL UI */}
         <AnimatePresence>
-          {callSession && (
+          {callSession && !isCallMinimized && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
               className={
-                callSession.type === 'video' && isCallFullScreen
-                  ? 'fixed inset-0 z-50 bg-black w-screen h-screen overflow-hidden flex flex-col select-none'
-                  : 'absolute inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 select-none'
+                callSession.type === 'video'
+                  ? isCallFullScreen
+                    ? 'fixed inset-0 z-50 bg-black w-screen h-[100dvh] overflow-hidden flex flex-col select-none'
+                    : 'fixed inset-0 z-50 bg-black flex items-center justify-center sm:bg-black/85 sm:backdrop-blur-md sm:p-6 select-none'
+                  : 'fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 select-none'
               }
             >
               <motion.div
@@ -3152,7 +3668,7 @@ export default function ChatWindow({
                     ? `w-full max-w-md rounded-3xl border p-7 sm:p-8 shadow-2xl flex flex-col items-center text-center gap-6 ${surfaceCls}`
                     : isCallFullScreen
                       ? 'w-full h-full relative flex flex-col bg-black'
-                      : 'w-full max-w-5xl h-[86vh] bg-[#050C18] border border-sky-900/70 rounded-3xl p-4 sm:p-5 shadow-2xl flex flex-col justify-between relative overflow-hidden'
+                      : 'w-full h-[100dvh] rounded-none border-0 p-3 pb-safe bg-black sm:max-w-5xl sm:h-[86vh] sm:bg-[#050C18] sm:border sm:border-sky-900/70 sm:rounded-3xl sm:p-5 shadow-2xl flex flex-col justify-between relative overflow-hidden'
                 }
               >
                 {/* TOP HEADER */}
@@ -3165,20 +3681,36 @@ export default function ChatWindow({
                           Voice
                         </span>
                       </div>
-                      {callSession.status === 'connected' && (
-                        <button
-                          type="button"
-                          onClick={() => setJitsiSessionKey((prev) => prev + 1)}
-                          className={`p-2 rounded-xl border transition cursor-pointer ${
-                            isLight
-                              ? 'border-sky-200 bg-sky-50 text-sky-600 hover:bg-sky-100'
-                              : 'border-sky-900/70 bg-[#0A192F] text-sky-400 hover:border-sky-400/50'
-                          }`}
-                          title="Reconnect audio"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {onToggleMinimizeCall && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleMinimizeCall(true)}
+                            className={`p-2 rounded-xl border transition cursor-pointer ${
+                              isLight
+                                ? 'border-sky-200 bg-sky-50 text-sky-600 hover:bg-sky-100'
+                                : 'border-sky-900/70 bg-[#0A192F] text-sky-400 hover:border-sky-400/50'
+                            }`}
+                            title="Minimize call"
+                          >
+                            <Minimize2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {callSession.status === 'connected' && (
+                          <button
+                            type="button"
+                            onClick={() => setCallSessionNonce((prev) => prev + 1)}
+                            className={`p-2 rounded-xl border transition cursor-pointer ${
+                              isLight
+                                ? 'border-sky-200 bg-sky-50 text-sky-600 hover:bg-sky-100'
+                                : 'border-sky-900/70 bg-[#0A192F] text-sky-400 hover:border-sky-400/50'
+                            }`}
+                            title="Reconnect audio"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="space-y-4">
@@ -3233,15 +3765,15 @@ export default function ChatWindow({
                     className={
                       isCallFullScreen
                         ? 'absolute top-4 left-4 right-4 z-40 flex items-center justify-between pointer-events-none'
-                        : 'flex items-center justify-between gap-3 pb-3 flex-shrink-0 relative z-30'
+                        : 'flex items-center justify-between gap-2 pb-2.5 sm:pb-3 flex-shrink-0 relative z-30'
                     }
                   >
-                    <div className="flex items-center gap-2.5 bg-[#050C18]/90 backdrop-blur-md border border-sky-900/70 px-3 py-1.5 rounded-xl pointer-events-auto">
-                      <AppLogo variant="mark" className="w-5 h-5" />
+                    <div className="flex items-center gap-2 bg-[#050C18]/90 backdrop-blur-md border border-sky-900/70 px-2.5 py-1.5 rounded-xl pointer-events-auto min-w-0">
+                      <AppLogo variant="mark" className="w-5 h-5 flex-shrink-0" />
                       <SecureAvatar
                         src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
                         alt={partnerProfile.displayName}
-                        className="w-7 h-7 rounded-full object-cover border border-sky-400/60"
+                        className="w-7 h-7 rounded-full object-cover border border-sky-400/60 flex-shrink-0"
                       />
                       <div className="text-left min-w-0">
                         <p className="text-xs font-semibold text-white leading-tight truncate">
@@ -3257,31 +3789,70 @@ export default function ChatWindow({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 pointer-events-auto">
+                    <div className="flex items-center gap-1.5 pointer-events-auto flex-shrink-0">
                       {callSession.status === 'connected' && (
                         <>
+                          {/* Mobile PiP Button */}
+                          {isMobileDevice() && (
+                            <button
+                              type="button"
+                              onClick={enterMobilePiP}
+                              className={`min-h-[38px] px-2.5 py-2 rounded-xl border text-xs font-medium flex items-center gap-1 transition cursor-pointer ${
+                                isPipActive
+                                  ? 'bg-sky-400 border-sky-400 text-slate-950 font-bold'
+                                  : 'bg-[#050C18]/90 hover:bg-[#0A192F] border-sky-900/70 text-sky-300'
+                              }`}
+                              title="Floating PiP camera window"
+                            >
+                              <PictureInPicture2 className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {/* In-app Mini Window toggle */}
+                          {onToggleMinimizeCall && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleMinimizeCall(true)}
+                              className="min-h-[38px] p-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-slate-200 transition cursor-pointer"
+                              title="Minimize to floating window"
+                            >
+                              <Minimize2 className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {/* Mobile Flip Camera */}
                           <button
                             type="button"
-                            onClick={() => setJitsiSessionKey((prev) => prev + 1)}
-                            className="p-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-slate-300 transition cursor-pointer"
+                            onClick={flipMobileCamera}
+                            className="sm:hidden min-h-[38px] p-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-slate-200 transition cursor-pointer"
+                            title="Switch camera"
+                          >
+                            <SwitchCamera className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setCallSessionNonce((prev) => prev + 1)}
+                            className="min-h-[38px] p-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-slate-300 transition cursor-pointer"
                             title="Reconnect video"
                           >
                             <RefreshCw className="w-4 h-4" />
                           </button>
+
                           <button
                             type="button"
                             onClick={() => setIsCallFullScreen((prev) => !prev)}
-                            className="px-3 py-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                            className="hidden sm:flex px-3 py-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-white text-xs font-medium items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                           >
                             {isCallFullScreen ? (
                               <>
                                 <Minimize2 className="w-4 h-4" />
-                                <span className="hidden sm:inline">Exit Fullscreen</span>
+                                <span>Exit Fullscreen</span>
                               </>
                             ) : (
                               <>
                                 <Maximize2 className="w-4 h-4" />
-                                <span className="hidden sm:inline">Fullscreen</span>
+                                <span>Fullscreen</span>
                               </>
                             )}
                           </button>
@@ -3291,21 +3862,26 @@ export default function ChatWindow({
                   </div>
                 )}
 
-                {/* SILENT GUIFI MEDIA ENGINE CONTAINER (Offscreen during Voice, Clean Theater during Video) */}
+                {/* NATIVE KONNECT WEBRTC MEDIA STAGE */}
                 {callSession.status === 'connected' ? (
                   <div
                     className={
                       callSession.type === 'voice'
                         ? 'fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none overflow-hidden'
-                        : 'relative flex-1 rounded-2xl overflow-hidden bg-black border border-sky-900/70 min-h-[300px]'
+                        : 'relative flex-1 rounded-2xl overflow-hidden bg-[#050C18] border border-sky-900/70 min-h-[260px]'
                     }
                   >
-                    {/* Live Chromeless Video Feed powered silently by Guifi */}
-                    <div id="jitsi-container" className="w-full h-full" />
+                    {/* Remote Participant Video Feed */}
+                    <video
+                      ref={remoteVideoRef}
+                      autoPlay
+                      playsInline
+                      className={`w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`}
+                    />
 
-                    {/* Native Konnect Connecting Stage Veil (hides Guifi's own load/prejoin frames) */}
-                    {callSession.type === 'video' && callEngineState !== 'joined' && (
-                      <div className="absolute inset-0 z-20 bg-[#04070E] flex flex-col items-center justify-center gap-4 p-6 text-center">
+                    {/* Partner Avatar Backdrop while waiting for remote video */}
+                    {!hasRemoteVideo && (
+                      <div className="absolute inset-0 bg-[#04070E] flex flex-col items-center justify-center gap-4 p-6 text-center">
                         <div className="relative inline-flex items-center justify-center">
                           <motion.div
                             animate={{ scale: [1, 1.14, 1], opacity: [0.45, 0.15, 0.45] }}
@@ -3315,7 +3891,7 @@ export default function ChatWindow({
                           <SecureAvatar
                             src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
                             alt={partnerProfile.displayName}
-                            className="relative w-20 h-20 rounded-full object-cover border-2 border-sky-400"
+                            className="relative w-24 h-24 rounded-full object-cover border-2 border-sky-400"
                           />
                         </div>
                         <div>
@@ -3325,7 +3901,9 @@ export default function ChatWindow({
                           <p className="text-xs text-sky-400 mt-1">
                             {callEngineState === 'reconnecting'
                               ? 'Reconnecting encrypted video line...'
-                              : <KonnectText text="Establishing Konnect HD video..." />}
+                              : remoteParticipantJoined
+                                ? 'Connected — Audio live'
+                                : <KonnectText text={`Waiting for ${partnerProfile.displayName.split(' ')[0]}...`} />}
                           </p>
                           {callEngineNotice && (
                             <p className="text-[11px] text-amber-400 mt-2 max-w-xs mx-auto">
@@ -3336,13 +3914,31 @@ export default function ChatWindow({
                       </div>
                     )}
 
-                    {/* Subtle Konnect Status Chip when joined & waiting for partner or notice */}
-                    {callSession.type === 'video' && callEngineState === 'joined' && (callEngineNotice || !remoteParticipantJoined) && (
+                    {/* Local Self-View Overlay Window */}
+                    {callSession.type === 'video' && (
+                      <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 z-20 w-24 h-32 sm:w-36 sm:h-48 rounded-2xl overflow-hidden bg-black border-2 border-sky-400/80 shadow-2xl">
+                        {!isVideoMuted ? (
+                          <video
+                            ref={localVideoRef}
+                            autoPlay
+                            muted
+                            playsInline
+                            className={`w-full h-full object-cover ${cameraFacing === 'user' ? '-scale-x-100' : ''}`}
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center bg-[#0A192F] text-slate-400 gap-1">
+                            <VideoOff className="w-5 h-5 text-rose-400" />
+                            <span className="text-[10px]">Camera off</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Subtle Status Chip */}
+                    {callSession.type === 'video' && callEngineNotice && hasRemoteVideo && (
                       <div className="absolute top-3 left-3 z-20 px-3 py-1.5 rounded-xl bg-black/80 backdrop-blur-md border border-sky-900/70 flex items-center gap-2 pointer-events-none">
                         <AppLogo variant="mark" className="w-4 h-4" />
-                        <span className="text-[11px] font-medium text-slate-200">
-                          <KonnectText text={callEngineNotice || `Waiting for ${partnerProfile.displayName.split(' ')[0]}...`} />
-                        </span>
+                        <span className="text-[11px] font-medium text-amber-300">{callEngineNotice}</span>
                       </div>
                     )}
                   </div>
@@ -3576,7 +4172,7 @@ export default function ChatWindow({
       {/* RIGHT DRAWER: PROFILE / GROUP DETAILS */}
       {showPartnerProfileDrawer && (
         <aside
-          className={`w-full sm:w-80 border-l flex flex-col h-full z-20 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative ${surfaceCls}`}
+          className={`w-full sm:w-80 border-l flex flex-col h-full z-40 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative ${surfaceCls}`}
         >
           <div
             className={`px-4 py-3.5 border-b flex items-center justify-between ${
@@ -3682,6 +4278,35 @@ export default function ChatWindow({
               </div>
 
               <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSearch(true);
+                    setShowPartnerProfileDrawer(false);
+                  }}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    isLight
+                      ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-100/70'
+                      : 'bg-black border-sky-900/70 text-slate-200 hover:bg-[#0A192F]'
+                  }`}
+                >
+                  <Search className="w-3.5 h-3.5 text-sky-400" /> Search
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMediaDrawerTab('starred');
+                    setShowMediaGrid(true);
+                    setShowPartnerProfileDrawer(false);
+                  }}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    isLight
+                      ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-100/70'
+                      : 'bg-black border-sky-900/70 text-slate-200 hover:bg-[#0A192F]'
+                  }`}
+                >
+                  <Star className="w-3.5 h-3.5 text-amber-400" /> Starred
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -3868,7 +4493,44 @@ export default function ChatWindow({
                 </div>
               )}
 
-              {!partnerProfile.isGroup && !isBotUid(partnerProfile.uid) && (
+              {!isBotUid(partnerProfile.uid) && !isSavedVault && (
+                <div className="pt-3 border-t border-inherit space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                      <Timer className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Disappearing Messages</span>
+                    </span>
+                  </div>
+                  <div
+                    className={`grid grid-cols-3 p-1 rounded-xl border text-xs font-semibold ${
+                      isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-black border-sky-900/70'
+                    }`}
+                  >
+                    {(
+                      [
+                        { hours: 0, label: 'Off' },
+                        { hours: 24, label: '24h' },
+                        { hours: 168, label: '7d' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.hours}
+                        type="button"
+                        onClick={() => handleSetDisappearTimer(opt.hours)}
+                        className={`py-1.5 rounded-lg transition cursor-pointer ${
+                          disappearAfterHours === opt.hours
+                            ? 'bg-sky-400 text-slate-950 font-bold'
+                            : 'text-slate-500 hover:text-sky-400'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {!partnerProfile.isGroup && !isBotUid(partnerProfile.uid) && !isSavedVault && (
                 <div className="pt-3 border-t border-inherit space-y-2">
                   <button
                     onClick={requestClearHistory}
@@ -3913,7 +4575,7 @@ export default function ChatWindow({
       {/* RIGHT DRAWER: SHARED MEDIA & STARRED MESSAGES */}
       {showMediaGrid && (
         <aside
-          className={`w-full sm:w-80 border-l flex flex-col h-full z-20 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative ${surfaceCls}`}
+          className={`w-full sm:w-80 border-l flex flex-col h-full z-40 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative ${surfaceCls}`}
         >
           <div
             className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
@@ -4220,6 +4882,132 @@ export default function ChatWindow({
           </div>
         </div>
       )}
-    </motion.div>
+        </motion.div>
+      )}
+
+      {/* DRAGGABLE IN-APP FLOATING MINI CALL WINDOW */}
+      <AnimatePresence>
+        {callSession && (isCallMinimized || detachedMiniMode) && (
+          <motion.div
+            drag
+            dragMomentum={false}
+            initial={{ opacity: 0, scale: 0.9, y: 16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.9, y: 16 }}
+            className="fixed bottom-20 right-3 sm:bottom-6 sm:right-6 z-50 w-44 sm:w-56 rounded-2xl overflow-hidden bg-[#050C18] border-2 border-sky-400/70 shadow-2xl select-none pointer-events-auto touch-none"
+          >
+            <div className="relative h-52 sm:h-60 bg-black flex flex-col justify-between">
+              {callSession.type === 'video' && callSession.status === 'connected' ? (
+                <>
+                  <video
+                    ref={remoteVideoRef}
+                    autoPlay
+                    playsInline
+                    className={`absolute inset-0 w-full h-full object-cover ${hasRemoteVideo ? 'block' : 'hidden'}`}
+                  />
+                  {!hasRemoteVideo && (
+                    <div className="absolute inset-0 bg-[#050C18] flex flex-col items-center justify-center gap-2 p-2">
+                      <SecureAvatar
+                        src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                        alt={partnerProfile.displayName}
+                        className="w-12 h-12 rounded-full object-cover border-2 border-sky-400"
+                      />
+                      <span className="text-[11px] font-semibold text-white truncate max-w-full">
+                        <KonnectText text={partnerProfile.displayName} />
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Small Self-View Window inside Mini Card */}
+                  <div className="absolute bottom-11 right-2 w-12 h-16 sm:w-14 sm:h-20 rounded-xl overflow-hidden bg-black border border-sky-400 shadow-lg z-10">
+                    {!isVideoMuted ? (
+                      <video
+                        ref={localVideoRef}
+                        autoPlay
+                        muted
+                        playsInline
+                        className={`w-full h-full object-cover ${cameraFacing === 'user' ? '-scale-x-100' : ''}`}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-[#0A192F]">
+                        <VideoOff className="w-3.5 h-3.5 text-rose-400" />
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="absolute inset-0 bg-[#050C18] flex flex-col items-center justify-center gap-2 p-3 text-center">
+                  <SecureAvatar
+                    src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                    alt={partnerProfile.displayName}
+                    className="w-14 h-14 rounded-full object-cover border-2 border-sky-400"
+                  />
+                  <span className="text-xs font-semibold text-white truncate max-w-full">
+                    <KonnectText text={partnerProfile.displayName} />
+                  </span>
+                </div>
+              )}
+
+              {/* Mini Top Status */}
+              <div className="relative z-10 p-2 flex items-center justify-between bg-gradient-to-b from-black/80 to-transparent">
+                <span className="px-1.5 py-0.5 rounded-md bg-black/70 text-[10px] font-mono tabular-nums text-sky-400 font-semibold">
+                  {callSession.status === 'connected' ? formattedTimer : 'Ringing'}
+                </span>
+                <div className="flex items-center gap-1">
+                  {isMobileDevice() && callSession.type === 'video' && callSession.status === 'connected' && (
+                    <button
+                      type="button"
+                      onClick={enterMobilePiP}
+                      className="p-1.5 rounded-lg bg-black/70 text-sky-300 hover:text-white cursor-pointer"
+                      title="System Picture-in-Picture"
+                    >
+                      <PictureInPicture2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (detachedMiniMode && onExpandCall) {
+                        onExpandCall();
+                      } else {
+                        onToggleMinimizeCall?.(false);
+                      }
+                    }}
+                    className="p-1.5 rounded-lg bg-black/70 text-white hover:text-sky-400 cursor-pointer"
+                    title="Expand call"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Mini Bottom Controls */}
+              <div className="relative z-10 p-2 flex items-center justify-center gap-2 bg-gradient-to-t from-black/90 to-transparent">
+                <button
+                  type="button"
+                  onClick={toggleCallMic}
+                  className={`p-2 rounded-full border cursor-pointer ${
+                    isMicMuted
+                      ? 'bg-rose-600/30 border-rose-500/60 text-rose-300'
+                      : 'bg-[#0A192F]/90 border-sky-900/70 text-white'
+                  }`}
+                  title={isMicMuted ? 'Unmute' : 'Mute'}
+                >
+                  {isMicMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={endCall}
+                  className="p-2 px-3 rounded-full bg-rose-600 hover:bg-rose-500 text-white cursor-pointer flex items-center gap-1 text-[11px] font-bold"
+                  title="End call"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

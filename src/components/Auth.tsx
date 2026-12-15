@@ -4,8 +4,9 @@ import { doc, getDoc, setDoc, query, collection, where, getDocs } from 'firebase
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { UserProfile } from '../types';
-import { ArrowRight, Upload, Sun, Moon, ShieldCheck, MessageSquare, Video, Film } from 'lucide-react';
+import { ArrowRight, Upload, Sun, Moon, ShieldCheck, MessageSquare, Video, Film, Snowflake } from 'lucide-react';
 import { AppLogo, KonnectText } from './AppLogo';
+import { WinterOverlay, WinterSnowBackdrop, WinterSnowmanIllustration } from './WinterOverlay';
 import { setGoogleAccessToken } from '../googleTokenStore';
 import { compressImageFile } from '../lib/imageUtils';
 
@@ -29,6 +30,9 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
     const saved = localStorage.getItem('konnect_auth_dark');
     return saved !== null ? saved === 'true' : true;
   });
+  const [winterEnabled] = useState<boolean>(
+    () => localStorage.getItem('konnect_winter_effects') !== 'false'
+  );
 
   useEffect(() => {
     localStorage.setItem('konnect_auth_dark', String(darkUi));
@@ -183,6 +187,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
         stealthMode: false,
         readReceipts: true,
         notificationSounds: {},
+        winterEffects: true,
         status: 'online',
         lastSeen: new Date(),
       };
@@ -224,16 +229,19 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
 
   return (
     <div className="relative min-h-screen h-[100dvh] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-4 overflow-y-auto transition-colors duration-300">
+      <WinterSnowBackdrop enabled={winterEnabled} isLight={!darkUi} />
+      <WinterOverlay enabled={winterEnabled} isLight={!darkUi} />
+
       {/* Subtle Ambient Light Blue Glow Backdrop */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+      <div className="pointer-events-none fixed inset-0 overflow-hidden z-[1]">
         <div
           className={`absolute -top-32 left-1/2 -translate-x-1/2 w-[540px] h-[340px] rounded-full blur-3xl transition-opacity duration-500 ${
-            darkUi ? 'bg-sky-400/20 opacity-100' : 'bg-sky-300/35 opacity-90'
+            darkUi ? 'bg-sky-400/20 opacity-100' : 'bg-sky-200/35 opacity-80'
           }`}
         />
         <div
           className={`absolute -bottom-40 right-1/4 w-[420px] h-[280px] rounded-full blur-3xl transition-opacity duration-500 ${
-            darkUi ? 'bg-cyan-400/12 opacity-100' : 'bg-sky-200/45 opacity-80'
+            darkUi ? 'bg-cyan-400/12 opacity-100' : 'bg-white/60 opacity-80'
           }`}
         />
       </div>
@@ -242,16 +250,25 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
         initial={{ opacity: 0, y: 18, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-10 w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 sm:p-8 shadow-xl shadow-sky-950/10 my-auto"
+        className="relative z-10 w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 sm:p-8 shadow-xl shadow-sky-950/10 my-auto overflow-hidden"
       >
+        {winterEnabled && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-sky-300 via-white to-sky-400 opacity-90" />
+        )}
+
         {/* Top Brand + Theme Toggle Bar */}
-        <div className="flex items-center justify-between gap-3 mb-7">
+        <div className="flex items-center justify-between gap-3 mb-6 pt-3">
           <div className="min-w-0">
-            <AppLogo variant="wordmark" className="h-8 sm:h-9 w-auto" />
-            <p className="text-[11px] font-medium text-[var(--text-secondary)] mt-1 tracking-wide">
-              <KonnectText text="konnect · oxa studios" />
+            <AppLogo variant="wordmark" festiveHat={winterEnabled} className="h-8 sm:h-9 w-auto" />
+            <p className="text-[11px] font-medium text-[var(--text-secondary)] mt-1 tracking-wide flex items-center gap-1.5">
+              <span>{winterEnabled ? 'KONNECT WINTER · oxa studios' : 'konnect · oxa studios'}</span>
             </p>
           </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {winterEnabled && (
+              <WinterSnowmanIllustration className="w-10 h-10 hidden min-[360px]:block" />
+            )}
 
           <motion.button
             type="button"
@@ -274,6 +291,7 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
               </motion.span>
             </AnimatePresence>
           </motion.button>
+          </div>
         </div>
 
         <AnimatePresence>
@@ -430,6 +448,12 @@ export default function Auth({ onAuthSuccess }: AuthProps) {
               className="space-y-5"
             >
               <div className="space-y-1.5">
+                {winterEnabled && (
+                  <p className="text-xs font-bold text-sky-500 dark:text-sky-400 flex items-center gap-1.5">
+                    <Snowflake className="w-3.5 h-3.5" />
+                    <span>KONNECT WINTER</span>
+                  </p>
+                )}
                 <h1 className="font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
                   Connect without clutter.
                 </h1>

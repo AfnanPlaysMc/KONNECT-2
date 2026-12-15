@@ -25,7 +25,10 @@
         "closeFriends": { "type": "array", "description": "List of close friend UIDs" },
         "customList": { "type": "array", "description": "List of custom story audience UIDs" },
         "notificationSounds": { "type": "object", "description": "Per-contact notification sound IDs" },
-        "pushSubscriptions": { "type": "array", "description": "Registered Web Push subscriptions" }
+        "pushSubscriptions": { "type": "array", "description": "Registered Web Push subscriptions" },
+        "customStatus": { "type": "string", "description": "Optional user status mood" },
+        "pinnedChats": { "type": "array", "description": "Pinned chat document IDs" },
+        "winterEffects": { "type": "boolean", "description": "Whether seasonal Konnect Winter visual effects are enabled" }
       },
       "required": ["uid", "displayName", "username"]
     },
@@ -45,7 +48,8 @@
         "lastMessage": { "type": "object" },
         "unreadCount": { "type": "object" },
         "typing": { "type": "object" },
-        "activeCall": { "type": "object" }
+        "pinnedMessage": { "type": "object" },
+        "activeCall": { "type": "object", "description": "Active voice/video call session and WebRTC signaling state" }
       },
       "required": ["participants"]
     },
