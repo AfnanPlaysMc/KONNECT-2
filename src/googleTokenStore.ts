@@ -75,7 +75,7 @@ export async function fetchGoogleContacts(token: string): Promise<GoogleContact[
       const emailAddresses = conn.emailAddresses || [];
       const photos = conn.photos || [];
 
-      const name = names[0]?.displayName || 'Unnamed Contact';
+      const name = names[0]?.displayName || 'Unnamed Kontact';
       const phoneNumber = phoneNumbers[0]?.value || '';
       const email = emailAddresses[0]?.value || '';
       const photoUrl = photos[0]?.url || '';

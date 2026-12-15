@@ -1,9 +1,32 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
-  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg-canvas: #F3FAFF;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #E0F2FE;
+  --border-hairline: #BAE6FD;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --accent: #38BDF8;
+}
+
+.dark {
+  --bg-canvas: #000000;
+  --bg-surface: #050C18;
+  --bg-elevated: #0A192F;
+  --border-hairline: #0C4A6E;
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --accent: #38BDF8;
 }
 
 html, body, #root {
@@ -13,10 +36,21 @@ html, body, #root {
   height: 100%;
   overflow: hidden;
   box-sizing: border-box;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
 }
 
 @layer utilities {
-  /* Prevent copy/save-as print/screenshot captures on secure avatars */
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
   @media print {
     .no-screenshot-css {
       display: none !important;
@@ -24,10 +58,9 @@ html, body, #root {
     }
   }
 
-  /* Elegant visible custom scrollbar for overflow lists */
   .custom-scrollbar {
     scrollbar-width: thin;
-    scrollbar-color: rgba(100, 116, 139, 0.3) transparent;
+    scrollbar-color: rgba(56, 189, 248, 0.35) transparent;
   }
   .custom-scrollbar::-webkit-scrollbar {
     width: 6px;
@@ -37,42 +70,88 @@ html, body, #root {
     background: transparent;
   }
   .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(100, 116, 139, 0.3);
+    background: rgba(56, 189, 248, 0.32);
     border-radius: 9999px;
-    transition: background-color 0.2s;
   }
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: rgba(100, 116, 139, 0.55);
+    background: rgba(56, 189, 248, 0.56);
   }
 
-  /* Swirling float-up particles for themed atmospheres */
-  @keyframes floatUp {
-    0% {
-      transform: translateY(115vh) translateX(0) rotate(0deg);
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes slideUp {
+    from {
       opacity: 0;
+      transform: translate3d(0, 12px, 0);
     }
-    10% {
-      opacity: 0.35;
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
     }
-    90% {
-      opacity: 0.35;
+  }
+
+  @keyframes scaleIn {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes floatGentle {
+    0%, 100% {
+      transform: translate3d(0, 0, 0);
+    }
+    50% {
+      transform: translate3d(0, -4px, 0);
+    }
+  }
+
+  @keyframes loadingSlide {
+    0% {
+      transform: translateX(-100%);
     }
     100% {
-      transform: translateY(-15vh) translateX(25px) rotate(360deg);
-      opacity: 0;
+      transform: translateX(250%);
     }
   }
 
-  .animate-float-slow {
-    animation: floatUp 16s linear infinite;
+  .animate-fadeIn {
+    animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
-  .animate-float-medium {
-    animation: floatUp 12s linear infinite;
+  .animate-slideUp {
+    animation: slideUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
-  .animate-float-fast {
-    animation: floatUp 8s linear infinite;
+  .animate-scaleIn {
+    animation: scaleIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  .animate-floatGentle {
+    animation: floatGentle 4s ease-in-out infinite;
+  }
+  .animate-loadingSlide {
+    animation: loadingSlide 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-fadeIn,
+    .animate-slideUp,
+    .animate-scaleIn,
+    .animate-floatGentle,
+    .animate-loadingSlide {
+      animation: none !important;
+    }
   }
 }
-
-
-

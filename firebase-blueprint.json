@@ -5,167 +5,100 @@
       "description": "User profile document stored in profiles collection",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "description": "Unique identifier of the user"
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Human-friendly display name of the user"
-        },
-        "username": {
-          "type": "string",
-          "description": "Unique alphanumeric username of the user"
-        },
-        "email": {
-          "type": "string",
-          "description": "Email address of the user"
-        },
-        "phoneNumber": {
-          "type": "string",
-          "description": "Optional phone number associated with the profile"
-        },
-        "photoURL": {
-          "type": "string",
-          "description": "Avatar photo URL"
-        },
-        "status": {
-          "type": "string",
-          "description": "Current presence status (online, offline, etc.)"
-        },
-        "lastSeen": {
-          "type": "string",
-          "description": "ISO timestamp of last activity"
-        },
-        "theme": {
-          "type": "string",
-          "description": "User preference theme"
-        },
-        "stealthMode": {
-          "type": "boolean",
-          "description": "Stealth presence indicator"
-        },
-        "readReceipts": {
-          "type": "boolean",
-          "description": "Preference for sending/receiving read receipts"
-        },
-        "blockedUsers": {
-          "type": "array",
-          "description": "List of user UIDs blocked by this user"
-        },
-        "closeFriends": {
-          "type": "array",
-          "description": "List of user UIDs marked as close friends"
-        }
+        "uid": { "type": "string", "description": "Unique identifier of the user" },
+        "displayName": { "type": "string", "description": "Human-friendly display name" },
+        "username": { "type": "string", "description": "Unique alphanumeric handle" },
+        "email": { "type": "string", "description": "Email address if present" },
+        "phoneNumber": { "type": "string", "description": "Phone number or verified WhatsApp E.164 number" },
+        "photoURL": { "type": "string", "description": "Avatar photo URL or compressed data URL" },
+        "bannerURL": { "type": "string", "description": "Profile banner URL" },
+        "bio": { "type": "string", "description": "User bio or WhatsApp about text" },
+        "authMethod": { "type": "string", "description": "email | google | whatsapp | guest" },
+        "whatsappVerified": { "type": "boolean", "description": "Whether phone was verified via WhatsApp OTP" },
+        "status": { "type": "string", "description": "online | offline" },
+        "lastSeen": { "type": "string", "description": "Timestamp of last activity" },
+        "theme": { "type": "string", "description": "Selected light or dark studio theme ID" },
+        "customBackground": { "type": "string", "description": "Optional custom wallpaper" },
+        "stealthMode": { "type": "boolean", "description": "Hide online presence indicator" },
+        "readReceipts": { "type": "boolean", "description": "Send/receive read receipts" },
+        "blockedUsers": { "type": "array", "description": "List of blocked user UIDs" },
+        "closeFriends": { "type": "array", "description": "List of close friend UIDs" },
+        "customList": { "type": "array", "description": "List of custom story audience UIDs" },
+        "notificationSounds": { "type": "object", "description": "Per-contact notification sound IDs" },
+        "pushSubscriptions": { "type": "array", "description": "Registered Web Push subscriptions" }
       },
-      "required": ["uid", "displayName", "username", "email"]
+      "required": ["uid", "displayName", "username"]
     },
     "Chat": {
       "title": "Chat",
-      "description": "Conversations between users",
+      "description": "Direct or group conversations between users",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier of the conversation"
-        },
-        "participantIds": {
-          "type": "array",
-          "description": "List of user UIDs participating in this conversation"
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "ISO timestamp of the last message/call activity"
-        }
+        "participants": { "type": "array", "description": "List of participant UIDs" },
+        "isGroup": { "type": "boolean" },
+        "groupName": { "type": "string" },
+        "groupDescription": { "type": "string" },
+        "groupPhotoURL": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "admins": { "type": "array" },
+        "noAdminMode": { "type": "boolean" },
+        "lastMessage": { "type": "object" },
+        "unreadCount": { "type": "object" },
+        "typing": { "type": "object" },
+        "activeCall": { "type": "object" }
       },
-      "required": ["id", "participantIds", "updatedAt"]
+      "required": ["participants"]
     },
     "Message": {
       "title": "Message",
       "description": "Messages sent inside a conversation subcollection",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier of the message"
-        },
-        "senderId": {
-          "type": "string",
-          "description": "UID of the sender"
-        },
-        "senderName": {
-          "type": "string",
-          "description": "Display name of the sender"
-        },
-        "type": {
-          "type": "string",
-          "description": "Type of the message (text, voice, image, call_log, etc.)"
-        },
-        "content": {
-          "type": "string",
-          "description": "Encoded content or resource identifier"
-        },
-        "read": {
-          "type": "boolean",
-          "description": "Indicates if the message has been seen by the recipient"
-        }
+        "senderId": { "type": "string" },
+        "receiverId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "type": { "type": "string", "description": "text | voice | image | sticker | call_log" },
+        "text": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "duration": { "type": "number" },
+        "reactions": { "type": "object" },
+        "timestamp": { "type": "string" },
+        "read": { "type": "boolean" }
       },
-      "required": ["id", "senderId", "senderName", "type", "content", "read"]
+      "required": ["senderId", "type", "text", "read"]
     },
     "Story": {
       "title": "Story",
-      "description": "User short-lived stories",
+      "description": "Ephemeral 24-hour user stories",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Unique identifier of the story"
-        },
-        "userId": {
-          "type": "string",
-          "description": "UID of the user posting the story"
-        },
-        "mediaUrl": {
-          "type": "string",
-          "description": "URL of the story image"
-        },
-        "type": {
-          "type": "string",
-          "description": "Content type (image, etc.)"
-        },
-        "caption": {
-          "type": "string",
-          "description": "Optional textual caption"
-        }
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "mediaType": { "type": "string", "description": "text | image" },
+        "mediaUrl": { "type": "string" },
+        "text": { "type": "string" },
+        "background": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "closeFriendsOnly": { "type": "boolean" },
+        "customListOnly": { "type": "boolean" },
+        "viewers": { "type": "array" }
       },
-      "required": ["id", "userId", "mediaUrl", "type"]
+      "required": ["userId", "displayName", "mediaType"]
     },
     "FriendRequest": {
       "title": "FriendRequest",
-      "description": "Friend request sent from one user to another",
+      "description": "Friend request sent between users",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "fromUid": {
-          "type": "string"
-        },
-        "fromUsername": {
-          "type": "string"
-        },
-        "fromDisplayName": {
-          "type": "string"
-        },
-        "fromPhotoURL": {
-          "type": "string"
-        },
-        "toUid": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        }
+        "id": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromDisplayName": { "type": "string" },
+        "fromPhotoURL": { "type": "string" },
+        "toUid": { "type": "string" },
+        "status": { "type": "string" },
+        "timestamp": { "type": "string" }
       },
       "required": ["id", "fromUid", "toUid", "status"]
     }

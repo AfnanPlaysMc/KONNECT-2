@@ -1,29 +1,88 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { motion } from 'motion/react';
-import { 
-  Phone, Video, MoreVertical, Send, Smile, Play, Pause, RefreshCw, 
-  Smile as EmojiIcon, ShieldAlert, BadgeHelp, EyeOff, Film, Ban,
-  Volume2, Mic, Check, CheckCheck, Gamepad2, Sparkles, Image, Zap, Flame, User, X,
-  Plus, ArrowLeft, Search, PhoneOff, Settings as SettingsIcon, Crown, UserPlus, UserMinus, Maximize2, Minimize2, Download,
-  ChevronUp, ChevronDown
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  Phone,
+  Video,
+  MoreVertical,
+  Send,
+  Smile,
+  Play,
+  Pause,
+  RefreshCw,
+  Ban,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Check,
+  CheckCheck,
+  Sparkles,
+  Image as ImageIcon,
+  X,
+  ArrowLeft,
+  Search,
+  PhoneOff,
+  Settings as SettingsIcon,
+  Crown,
+  UserPlus,
+  UserMinus,
+  Maximize2,
+  Minimize2,
+  Download,
+  ChevronUp,
+  ChevronDown,
+  Paperclip,
+  Trash2,
+  Reply,
+  Pencil,
+  Copy,
+  VideoOff,
+  MonitorUp,
+  Pin,
+  PinOff,
+  Star,
+  BarChart3,
+  FileText,
 } from 'lucide-react';
-import { 
-  collection, query, orderBy, onSnapshot, addDoc, updateDoc, 
-  doc, setDoc, arrayUnion, arrayRemove, getDoc, writeBatch, getDocs, serverTimestamp,
-  increment, deleteDoc
+import {
+  collection,
+  query,
+  orderBy,
+  onSnapshot,
+  addDoc,
+  updateDoc,
+  doc,
+  arrayUnion,
+  arrayRemove,
+  getDoc,
+  writeBatch,
+  getDocs,
+  serverTimestamp,
+  increment,
+  deleteDoc,
 } from 'firebase/firestore';
-import { db } from '../firebase';
-import { UserProfile, Message, LIST_OF_GAMES } from '../types';
+import { auth, db } from '../firebase';
+import { UserProfile, Message, ChatPoll, isThemeLight } from '../types';
 import { sendPushToUser } from '../lib/webPush';
+import { compressImageFile } from '../lib/imageUtils';
 import { EMOJI_LIST } from '../emojis';
 import { SecureAvatar } from './SecureAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
-import { AppLogo } from './AppLogo';
+import { AppLogo, KonnectInlineLogo, KonnectText, splitKonnectTokens } from './AppLogo';
+import { KonnectChatInput } from './KonnectChatInput';
 
 // @ts-ignore
-import orionAiLogo from '../assets/images/orion_ai_logo_1782673841547.jpg';
+import neuroxAvatar from '../assets/images/neurox_ai_avatar_1795956801544.jpg';
 // @ts-ignore
-import oxaLlcLogo from '../assets/images/oxa_llc_logo_1782673859506.jpg';
+import oxaStudiosLogo from '../assets/images/oxa_studios_logo_1795956801452.jpg';
+// @ts-ignore
+import avatarPresetOne from '../assets/images/avatar_preset_one_1795956801740.jpg';
+// @ts-ignore
+import avatarPresetTwo from '../assets/images/avatar_preset_two_1795956801203.jpg';
+// @ts-ignore
+import bannerStudioLight from '../assets/images/banner_studio_light_1795956800893.jpg';
+// @ts-ignore
+import bannerStudioDark from '../assets/images/banner_studio_dark_1795956801909.jpg';
 
 declare global {
   interface Window {
@@ -32,124 +91,164 @@ declare global {
 }
 
 export const GROUP_PICTURE_PRESETS = [
-  { name: 'Squad', url: 'https://images.unsplash.com/photo-1511632765486-a01980e01a18?w=150&h=150&fit=crop' },
-  { name: 'Gamers', url: 'https://images.unsplash.com/photo-1612287230202-1bf1d85d1bdf?w=150&h=150&fit=crop' },
-  { name: 'Office', url: 'https://images.unsplash.com/photo-1497366216548-37526070297c?w=150&h=150&fit=crop' },
-  { name: 'Nature', url: 'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=150&h=150&fit=crop' },
-  { name: 'Devs', url: 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=150&h=150&fit=crop' },
-  { name: 'Beats', url: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=150&h=150&fit=crop' },
-  { name: 'Athletes', url: 'https://images.unsplash.com/photo-1508098682722-e99c43a406b2?w=150&h=150&fit=crop' },
-  { name: 'Scholars', url: 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=150&h=150&fit=crop' },
+  { name: 'Studio', url: oxaStudiosLogo },
+  { name: 'Neural', url: neuroxAvatar },
+  { name: 'Portrait', url: avatarPresetOne },
+  { name: 'Minimal', url: avatarPresetTwo },
+  { name: 'Daylight', url: bannerStudioLight },
+  { name: 'Slate', url: bannerStudioDark },
 ];
 
+const isBotUid = (uid: string) =>
+  uid === 'orion-ai' || uid === 'oxa-studios' || uid === 'oxa-llc';
+
+const isOfficialChannelUid = (uid: string) =>
+  uid === 'oxa-studios' || uid === 'oxa-llc';
+
 const getBotPhotoURL = (uid: string, url: string | undefined): string => {
-  if (uid === 'orion-ai') return orionAiLogo;
-  if (uid === 'oxa-llc') return oxaLlcLogo;
-  return url || '';
+  if (uid === 'orion-ai') return neuroxAvatar;
+  if (isOfficialChannelUid(uid)) return oxaStudiosLogo;
+  return url || avatarPresetOne;
 };
 
 const getAnimatedEmojiUrl = (emoji: string) => {
-  // Convert emoji to sequence of code points
   const codePoints = Array.from(emoji)
-    .map(char => char.codePointAt(0)?.toString(16))
-    .filter(hex => hex && hex !== 'fe0f'); // remove variation selectors
-  
+    .map((char) => char.codePointAt(0)?.toString(16))
+    .filter((hex) => hex && hex !== 'fe0f');
   const hexStr = codePoints.join('_');
   return `https://fonts.gstatic.com/s/e/notoemoji/latest/${hexStr}/512.webp`;
 };
 
-// Component that resolves an external image to a local blob URL
-// This hides "pollinations.ai" domain and sets tab title to local domain when dragged or opened in a tab.
-const SecureImage = ({ src, className, ...props }: { src: string; className?: string; [key: string]: any }) => {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+const SecureImage = ({
+  src,
+  className,
+  ...props
+}: {
+  src: string;
+  className?: string;
+  [key: string]: any;
+}) => {
+  const [resolvedSrc, setResolvedSrc] = useState<string>(src);
 
   useEffect(() => {
     let active = true;
+    let createdBlobUrl: string | null = null;
     if (!src) return;
-    
-    // If it's already a blob or data URL, use it directly
-    if (src.startsWith('blob:') || src.startsWith('data:')) {
-      setBlobUrl(src);
+
+    if (src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('/')) {
+      setResolvedSrc(src);
       return;
     }
 
-    // Otherwise, fetch and convert to blob url
     fetch(src)
-      .then(res => res.blob())
-      .then(blob => {
+      .then((res) => res.blob())
+      .then((blob) => {
         if (active) {
-          const url = URL.createObjectURL(blob);
-          setBlobUrl(url);
+          createdBlobUrl = URL.createObjectURL(blob);
+          setResolvedSrc(createdBlobUrl);
         }
       })
-      .catch(err => {
-        console.warn("Failed to create blob URL for image:", err);
-        if (active) {
-          setBlobUrl(src); // Fallback to raw URL if CORS fails
-        }
+      .catch(() => {
+        if (active) setResolvedSrc(src);
       });
 
     return () => {
       active = false;
+      if (createdBlobUrl) {
+        URL.revokeObjectURL(createdBlobUrl);
+      }
     };
   }, [src]);
 
-  return (
-    <img 
-      src={blobUrl || src} 
-      className={className} 
-      {...props} 
-    />
+  return <img src={resolvedSrc} className={className} {...props} />;
+};
+
+const escapeRegExp = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const highlightMatch = (text: string, queryStr: string) => {
+  if (!queryStr) return text;
+  const regex = new RegExp(`(${escapeRegExp(queryStr)})`, 'gi');
+  return text.split(regex).map((seg, idx) =>
+    seg.toLowerCase() === queryStr.toLowerCase() ? (
+      <mark
+        key={idx}
+        className="bg-amber-400/35 text-inherit font-semibold px-0.5 rounded border-b border-amber-500"
+      >
+        {seg}
+      </mark>
+    ) : (
+      seg
+    )
   );
 };
 
-// Helper to escape special characters for regex search
-const escapeRegExp = (str: string) => {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-};
-
-// Sub-helper to highlight matched search terms safely in text segments
-const highlightMatch = (text: string, query: string) => {
-  if (!query) return text;
-  const escaped = escapeRegExp(query);
-  const regex = new RegExp(`(${escaped})`, 'gi');
-  const segments = text.split(regex);
-  return segments.map((seg, idx) => {
-    if (seg.toLowerCase() === query.toLowerCase()) {
+const renderTextSegmentWithBrand = (
+  text: string,
+  highlightText?: string,
+  onBlueBubble = false
+) => {
+  const tokens = splitKonnectTokens(text);
+  return tokens.map((tok, idx) => {
+    if (tok.type === 'konnect') {
+      const isMatch =
+        !!highlightText &&
+        tok.value.toLowerCase().includes(highlightText.trim().toLowerCase());
+      if (isMatch) {
+        return (
+          <mark
+            key={idx}
+            className="bg-amber-400/35 px-0.5 rounded border-b border-amber-500 inline-flex items-center align-middle"
+          >
+            <KonnectInlineLogo onBlueBubble={onBlueBubble} />
+          </mark>
+        );
+      }
       return (
-        <mark key={idx} className="bg-amber-400/35 text-inherit font-bold px-0.5 rounded shadow-sm border-b border-amber-500">
-          {seg}
-        </mark>
+        <React.Fragment key={idx}>
+          <KonnectInlineLogo onBlueBubble={onBlueBubble} />
+        </React.Fragment>
       );
     }
-    return seg;
+    return highlightText ? (
+      <React.Fragment key={idx}>{highlightMatch(tok.value, highlightText)}</React.Fragment>
+    ) : (
+      tok.value
+    );
   });
 };
 
-// Helper to parse and render standard text with 3D animated Noto Emojis
-const renderEmojisOnly = (text: string, highlightText?: string) => {
+const renderEmojisOnly = (text: string, highlightText?: string, onBlueBubble = false) => {
   if (!text) return '';
   const EMOJI_REGEX = /(\p{Emoji_Presentation})/gu;
   const parts = text.split(EMOJI_REGEX);
   if (parts.length === 1) {
-    return highlightText ? highlightMatch(text, highlightText) : text;
+    return renderTextSegmentWithBrand(text, highlightText, onBlueBubble);
   }
   return parts.map((part, i) => {
     if (part && part.match(/\p{Emoji_Presentation}/u)) {
       return (
-        <span key={i} className="relative inline-flex items-center align-middle" style={{ contentVisibility: 'auto' }}>
-          <span className="absolute opacity-0 pointer-events-none select-text" style={{ fontSize: '0.1px', width: '1px', height: '1px', overflow: 'hidden' }}>{part}</span>
-          <img 
-            src={getAnimatedEmojiUrl(part)} 
-            alt={part} 
+        <span
+          key={i}
+          className="relative inline-flex items-center align-middle"
+          style={{ contentVisibility: 'auto' }}
+        >
+          <span
+            className="absolute opacity-0 pointer-events-none select-text"
+            style={{ fontSize: '0.1px', width: '1px', height: '1px', overflow: 'hidden' }}
+          >
+            {part}
+          </span>
+          <img
+            src={getAnimatedEmojiUrl(part)}
+            alt={part}
             draggable="false"
-            className="w-5.5 h-5.5 object-contain inline-block align-middle transform hover:scale-115 transition-all duration-150 select-none"
+            className="w-5 h-5 object-contain inline-block align-middle select-none"
             onError={(evt) => {
               (evt.target as HTMLElement).style.display = 'none';
               const parent = (evt.target as HTMLElement).parentElement;
               if (parent && !parent.querySelector(`.fallback-emoji-${i}`)) {
                 const span = document.createElement('span');
-                span.className = `text-xs fallback-emoji-${i} align-middle`;
+                span.className = `text-sm fallback-emoji-${i} align-middle`;
                 span.innerText = part;
                 parent.insertBefore(span, evt.target as HTMLElement);
               }
@@ -159,116 +258,233 @@ const renderEmojisOnly = (text: string, highlightText?: string) => {
         </span>
       );
     }
-    return highlightText ? <React.Fragment key={i}>{highlightMatch(part, highlightText)}</React.Fragment> : part;
+    return (
+      <React.Fragment key={i}>
+        {renderTextSegmentWithBrand(part, highlightText, onBlueBubble)}
+      </React.Fragment>
+    );
   });
 };
 
-// General-purpose parser supporting blue text links and animated Noto Emojis
-const renderMessageContent = (text: string, highlightText?: string) => {
+const renderMessageContent = (text: string, highlightText?: string, onBlueBubble = false) => {
   if (!text) return null;
-
   const URL_REGEX = /(https?:\/\/[^\s]+|www\.[^\s]+)/gi;
   const parts = text.split(URL_REGEX);
 
-  if (parts.length === 1) {
-    // No links found, just render emojis normally
-    return (
-      <p className="text-xs leading-relaxed font-sans select-text break-words whitespace-pre-wrap">
-        {renderEmojisOnly(text, highlightText)}
-      </p>
-    );
-  }
-
   return (
-    <p className="text-xs leading-relaxed font-sans select-text break-words whitespace-pre-wrap">
+    <p className="text-[13px] leading-relaxed font-sans select-text break-words whitespace-pre-wrap">
       {parts.map((part, i) => {
         if (part.match(URL_REGEX)) {
-          const href = part.toLowerCase().startsWith('http') ? part : `https://${part}`;
+          const rawHref = part.toLowerCase().startsWith('http') ? part : `https://${part}`;
+          const safeHref = /^https?:\/\//i.test(rawHref) ? rawHref : '#';
           return (
-            <a 
-              key={i} 
-              href={href} 
-              target="_blank" 
-              rel="noopener noreferrer" 
-              className="text-blue-400 hover:text-blue-300 underline font-semibold break-all inline-block"
+            <a
+              key={i}
+              href={safeHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-medium break-all inline-block opacity-95 hover:opacity-100"
             >
               {part}
             </a>
           );
-        } else {
-          return <React.Fragment key={i}>{renderEmojisOnly(part, highlightText)}</React.Fragment>;
         }
+        return <React.Fragment key={i}>{renderEmojisOnly(part, highlightText, onBlueBubble)}</React.Fragment>;
       })}
     </p>
   );
 };
 
-const isSameDay = (d1: Date, d2: Date) => {
-  return d1.getFullYear() === d2.getFullYear() &&
-         d1.getMonth() === d2.getMonth() &&
-         d1.getDate() === d2.getDate();
-};
+const isSameDay = (d1: Date, d2: Date) =>
+  d1.getFullYear() === d2.getFullYear() &&
+  d1.getMonth() === d2.getMonth() &&
+  d1.getDate() === d2.getDate();
 
 const getDaySeparator = (date: Date) => {
   const today = new Date();
   const yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
-
-  if (isSameDay(date, today)) {
-    return 'Today';
-  } else if (isSameDay(date, yesterday)) {
-    return 'Yesterday';
-  } else {
-    return date.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' });
-  }
+  if (isSameDay(date, today)) return 'Today';
+  if (isSameDay(date, yesterday)) return 'Yesterday';
+  return date.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' });
 };
 
 interface ChatWindowProps {
   chatId: string;
   myProfile: UserProfile;
   partnerProfile: UserProfile;
-  onOpenGames: () => void;
-  onSetGameChallenge: (gameId: string) => void;
   onCloseChat?: () => void;
   profilesMap: Record<string, UserProfile>;
   autoOpenProfile?: boolean;
 }
 
-export default function ChatWindow({ 
-  chatId, myProfile, partnerProfile: rawPartnerProfile, onOpenGames, onSetGameChallenge, onCloseChat, profilesMap, autoOpenProfile 
+export default function ChatWindow({
+  chatId,
+  myProfile,
+  partnerProfile: rawPartnerProfile,
+  onCloseChat,
+  profilesMap,
+  autoOpenProfile,
 }: ChatWindowProps) {
-  const partnerProfile = rawPartnerProfile.uid === 'orion-ai' ? {
-    ...rawPartnerProfile,
-    displayName: 'Neurox AI',
-    username: 'neurox_ai',
-    bio: 'Your secure, intelligent AI companion for high-density end-to-end encrypted intelligence.',
-  } : rawPartnerProfile;
+  const partnerProfile =
+    rawPartnerProfile.uid === 'orion-ai'
+      ? {
+          ...rawPartnerProfile,
+          displayName: 'Neurox AI',
+          username: 'neurox_ai',
+          bio: 'Intelligent assistant inside Konnect by Oxa Studios.',
+        }
+      : isOfficialChannelUid(rawPartnerProfile.uid)
+        ? {
+            ...rawPartnerProfile,
+            uid: 'oxa-studios',
+            displayName: 'Oxa Studios',
+            username: 'oxa_studios',
+            bio: 'Official product updates and announcements from Oxa Studios.',
+          }
+        : rawPartnerProfile;
+
+  const isLight = isThemeLight(myProfile.theme);
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
   const [aiMode, setAiMode] = useState<'AI' | 'WIKI'>(() => {
     return (localStorage.getItem(`konnect_ai_mode_${myProfile.uid}`) as 'AI' | 'WIKI') || 'AI';
   });
-  
-  // Drawer Toggles
+
+  // UI drawers & modals
   const [showEmojis, setShowEmojis] = useState(false);
   const [emojiSearch, setEmojiSearch] = useState('');
   const [showPartnerProfileDrawer, setShowPartnerProfileDrawer] = useState(false);
-  
+  const [showMediaGrid, setShowMediaGrid] = useState(false);
+  const [mediaDrawerTab, setMediaDrawerTab] = useState<'media' | 'starred'>('media');
+  const [pinnedMessage, setPinnedMessage] = useState<{
+    id: string;
+    text: string;
+    senderName: string;
+    senderId: string;
+    pinnedBy?: string;
+  } | null>(null);
+  const [showPollModal, setShowPollModal] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [selectedLightboxImage, setSelectedLightboxImage] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<{
+    id: string;
+    senderName: string;
+    text: string;
+    type?: Message['type'];
+  } | null>(null);
+  const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState('');
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    destructive?: boolean;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
   const [activeReactionPickerId, setActiveReactionPickerId] = useState<string | null>(null);
   const touchTimeoutRef = useRef<Record<string, any>>({});
 
-  const handleTouchStart = (msgId: string, e: React.TouchEvent) => {
-    // Clear any existing timer for this message
-    if (touchTimeoutRef.current[msgId]) {
-      clearTimeout(touchTimeoutRef.current[msgId]);
-    }
+  // Search states
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [searchMode, setSearchMode] = useState<'highlight' | 'filter'>('highlight');
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+
+  // Voice note state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordDuration, setRecordDuration] = useState(0);
+  const recordInterval = useRef<any>(null);
+  const recordDurationRef = useRef<number>(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const [activeVoiceNote, setActiveVoiceNote] = useState<string | null>(null);
+  const [isPlayingVoice, setIsPlayingVoice] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 1.5 | 2>(1);
+  const audioCtxRef = useRef<any>(null);
+  const audioNodeRef = useRef<any>(null);
+
+  // Bot typing states
+  const [orionTyping, setOrionTyping] = useState(false);
+
+  // Call session & Jitsi refs (uses Guifi quietly under the hood)
+  const [callSession, setCallSession] = useState<{
+    id: string;
+    type: 'voice' | 'video';
+    status: 'ringing' | 'connected' | 'ended';
+    roomId?: string;
+    callerId?: string;
+    receiverId?: string;
+  } | null>(null);
+  const [callTimer, setCallTimer] = useState(0);
+  const [isCallFullScreen, setIsCallFullScreen] = useState(false);
+  const [isMicMuted, setIsMicMuted] = useState(false);
+  const [isVideoMuted, setIsVideoMuted] = useState(false);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
+  const [jitsiSessionKey, setJitsiSessionKey] = useState(0);
+  const [callEngineState, setCallEngineState] = useState<'idle' | 'connecting' | 'joined' | 'reconnecting'>('idle');
+  const [callEngineNotice, setCallEngineNotice] = useState('');
+  const [remoteParticipantJoined, setRemoteParticipantJoined] = useState(false);
+
+  const callIntervalRef = useRef<any>(null);
+  const callRingNode = useRef<any>(null);
+  const jitsiApiRef = useRef<any>(null);
+  const callSessionRef = useRef(callSession);
+  const callTimerRef = useRef(callTimer);
+  const endingCallRef = useRef(false);
+  const isVideoMutedRef = useRef(isVideoMuted);
+  const isSpeakerMutedRef = useRef(isSpeakerMuted);
+
+  useEffect(() => {
+    isVideoMutedRef.current = isVideoMuted;
+  }, [isVideoMuted]);
+
+  useEffect(() => {
+    isSpeakerMutedRef.current = isSpeakerMuted;
+  }, [isSpeakerMuted]);
+
+  useEffect(() => {
+    callSessionRef.current = callSession;
+  }, [callSession]);
+
+  useEffect(() => {
+    callTimerRef.current = callTimer;
+  }, [callTimer]);
+
+  // Typing & Group states
+  const [typingUsers, setTypingUsers] = useState<Record<string, boolean>>({});
+  const isTypingRef = useRef(false);
+  const typingTimeoutRef = useRef<any>(null);
+
+  const [currentGroupData, setCurrentGroupData] = useState<any>(null);
+  const [isEditingGroup, setIsEditingGroup] = useState(false);
+  const [groupNameInput, setGroupNameInput] = useState('');
+  const [groupPhotoInput, setGroupPhotoInput] = useState('');
+  const [groupDescInput, setGroupDescInput] = useState('');
+  const [selectedNewMember, setSelectedNewMember] = useState('');
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const quickReactions = ['❤️', '👍', '😂', '😮', '😢', '🔥', '🎉'];
+
+  const handleTouchStart = (msgId: string) => {
+    if (touchTimeoutRef.current[msgId]) clearTimeout(touchTimeoutRef.current[msgId]);
     touchTimeoutRef.current[msgId] = setTimeout(() => {
       setActiveReactionPickerId(msgId);
-      if (navigator.vibrate) {
-        navigator.vibrate(40);
-      }
-    }, 450); // 450ms for long-press
+      if (navigator.vibrate) navigator.vibrate(40);
+    }, 450);
   };
 
   const handleTouchEnd = (msgId: string) => {
@@ -277,27 +493,18 @@ export default function ChatWindow({
       delete touchTimeoutRef.current[msgId];
     }
   };
-  
-  // New optimized states
-  const [showSearch, setShowSearch] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const [searchMode, setSearchMode] = useState<'highlight' | 'filter'>('highlight');
-  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
 
-  // Derive message IDs matching search query
-  const matchIds = React.useMemo(() => {
+  const matchIds = useMemo(() => {
     if (!searchText) return [];
     return messages
       .filter((m) => m.type === 'text' && (m.text || '').toLowerCase().includes(searchText.toLowerCase()))
       .map((m) => m.id);
   }, [messages, searchText]);
 
-  // Reset active search index when query changes
   useEffect(() => {
     setActiveSearchIndex(0);
   }, [searchText]);
 
-  // Navigate back and forth between matching message occurrences
   const handlePrevSearchMatch = () => {
     if (matchIds.length === 0) return;
     setActiveSearchIndex((prev) => (prev > 0 ? prev - 1 : matchIds.length - 1));
@@ -308,68 +515,68 @@ export default function ChatWindow({
     setActiveSearchIndex((prev) => (prev < matchIds.length - 1 ? prev + 1 : 0));
   };
 
-  // Scroll current matching message into view when focusing on it
   const focusedMatchId = matchIds[activeSearchIndex];
   useEffect(() => {
     if (searchText && focusedMatchId && searchMode === 'highlight') {
       const timer = setTimeout(() => {
-        const element = document.getElementById(`msg-${focusedMatchId}`);
-        if (element) {
-          element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+        document.getElementById(`msg-${focusedMatchId}`)?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
       }, 50);
       return () => clearTimeout(timer);
     }
   }, [focusedMatchId, searchMode, searchText]);
-  
-  const [showMediaGrid, setShowMediaGrid] = useState(false);
-  const [selectedLightboxImage, setSelectedLightboxImage] = useState<string | null>(null);
-  
-  // Custom chat backgrounds ("option for more stuff")
-  const [chatWallpaper, setChatWallpaper] = useState<string>(() => {
-    return localStorage.getItem(`wallpaper_${chatId}`) || 'default';
-  });
 
-  // Sound preset
-  const [chatSoundPreset, setChatSoundPreset] = useState<string>(() => {
-    return localStorage.getItem(`sound_preset_${chatId}`) || 'synth';
-  });
-
-  // Auto-replier simulated state
-  const [autoReplierActive, setAutoReplierActive] = useState<boolean>(() => {
-    return localStorage.getItem(`autoreplier_${chatId}`) === 'true';
-  });
-  
-  // Voice note state
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordDuration, setRecordDuration] = useState(0);
-  const recordInterval = useRef<any>(null);
-  const recordDurationRef = useRef<number>(0);
-  
-  // Real audio recording references
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
-  
-  // Playing voice notes speed and active states
-  const [activeVoiceNote, setActiveVoiceNote] = useState<string | null>(null);
-  const [isPlayingVoice, setIsPlayingVoice] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 1.5 | 2>(1);
-  const audioCtxRef = useRef<any>(null);
-  const audioNodeRef = useRef<any>(null);
-
-  // Sync playback speed to real audio player
   useEffect(() => {
     if (audioPlayerRef.current) {
       audioPlayerRef.current.playbackRate = playbackSpeed;
     }
   }, [playbackSpeed]);
 
-  // Orion and Oxa AI/Support Chatbot Integration
-  const [orionTyping, setOrionTyping] = useState(false);
-  const [oxaTyping, setOxaTyping] = useState(false);
+  // Cleanup active voice audio & mic stream on chat change or unmount
+  useEffect(() => {
+    return () => {
+      if (audioPlayerRef.current) {
+        try {
+          audioPlayerRef.current.pause();
+        } catch {}
+        audioPlayerRef.current = null;
+      }
+      if (audioNodeRef.current) {
+        try {
+          audioNodeRef.current.stop();
+        } catch {}
+        audioNodeRef.current = null;
+      }
+      if (audioStreamRef.current) {
+        audioStreamRef.current.getTracks().forEach((t) => t.stop());
+        audioStreamRef.current = null;
+      }
+      if (recordInterval.current) {
+        clearInterval(recordInterval.current);
+      }
+      setIsPlayingVoice(false);
+      setActiveVoiceNote(null);
+      setIsRecording(false);
+    };
+  }, [chatId]);
 
+  const scrollToBottom = (force = false) => {
+    setTimeout(() => {
+      if (messagesContainerRef.current) {
+        const container = messagesContainerRef.current;
+        const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 260;
+        if (force || isNearBottom) {
+          container.scrollTop = container.scrollHeight;
+        }
+      } else {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
+    }, 80);
+  };
+
+  // Neurox AI Response (uses server-side /api/ai/chat or Wikipedia)
   const handleOrionAIResponse = async (userPrompt: string) => {
     if (partnerProfile.uid !== 'orion-ai') return;
     setOrionTyping(true);
@@ -386,246 +593,195 @@ export default function ChatWindow({
         timestamp: new Date().toISOString(),
         type: replyType,
         read: false,
-        ...(mediaUrl ? { mediaUrl } : {})
+        ...(mediaUrl ? { mediaUrl } : {}),
       };
 
-      const storedMsgs = localStorage.getItem(localMsgsKey);
-      let list = [];
-      if (storedMsgs) {
-        try {
-          list = JSON.parse(storedMsgs);
-        } catch (e) {
-          console.error(e);
-        }
-      }
+      let list: any[] = [];
+      try {
+        const stored = localStorage.getItem(localMsgsKey);
+        if (stored) list = JSON.parse(stored);
+      } catch {}
       list.push(replyMsg);
       localStorage.setItem(localMsgsKey, JSON.stringify(list));
-      
-      const formatted = list.map((m: any) => ({
-        ...m,
-        timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null
-      }));
-      setMessages(formatted);
-      scrollToBottom();
 
-      localStorage.setItem(localChatKey, JSON.stringify({
-        id: `orion-ai-chat-${myProfile.uid}`,
-        participants: [myProfile.uid, 'orion-ai'],
-        lastMessage: {
-          text: replyType === 'image' ? `📷 Generated image of ${replyText}` : replyText.substring(0, 60),
-          timestamp: new Date().toISOString(),
-          senderId: 'orion-ai'
-        },
-        unreadCount: {
-          [myProfile.uid]: 0,
-          'orion-ai': 0
-        }
-      }));
+      setMessages(
+        list.map((m: any) => ({
+          ...m,
+          timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null,
+        }))
+      );
+      scrollToBottom(true);
+
+      localStorage.setItem(
+        localChatKey,
+        JSON.stringify({
+          id: `orion-ai-chat-${myProfile.uid}`,
+          participants: [myProfile.uid, 'orion-ai'],
+          lastMessage: {
+            text: replyText.substring(0, 60),
+            timestamp: new Date().toISOString(),
+            senderId: 'orion-ai',
+          },
+          unreadCount: {
+            [myProfile.uid]: 0,
+            'orion-ai': 0,
+          },
+        })
+      );
     };
 
     try {
       if (aiMode === 'WIKI') {
-        // Wikipedia Mode: Search for topic on Wikipedia
-        try {
-          const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(userPrompt)}&format=json&origin=*`;
-          const searchRes = await fetch(searchUrl);
-          if (!searchRes.ok) {
-            throw new Error('Wikipedia search failed');
-          }
-          const searchData = await searchRes.json();
-          const searchResults = searchData?.query?.search || [];
-          
-          if (searchResults.length > 0) {
-            const topTitle = searchResults[0].title;
-            // Fetch summary and thumbnail
-            const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`;
-            const summaryRes = await fetch(summaryUrl);
-            if (summaryRes.ok) {
-              const summaryData = await summaryRes.json();
-              const extract = summaryData.extract || '';
-              const thumbnailSource = summaryData.thumbnail?.source || null;
-              
-              if (thumbnailSource) {
-                // Save image
-                saveLocalMessageAndChat(
-                  `Wikipedia Image for "${topTitle}"`, 
-                  'image', 
-                  thumbnailSource
-                );
-                
-                if (extract) {
-                  // Wait for visual spacing
-                  await new Promise(resolve => setTimeout(resolve, 850));
-                  saveLocalMessageAndChat(extract, 'text');
-                }
-              } else {
-                saveLocalMessageAndChat(extract || `No summary available on Wikipedia for "${topTitle}".`, 'text');
+        const searchRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+            userPrompt
+          )}&format=json&origin=*`
+        );
+        if (!searchRes.ok) throw new Error('Wikipedia search failed');
+        const searchData = await searchRes.json();
+        const searchResults = searchData?.query?.search || [];
+
+        if (searchResults.length > 0) {
+          const topTitle = searchResults[0].title;
+          const summaryRes = await fetch(
+            `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`
+          );
+          if (summaryRes.ok) {
+            const summaryData = await summaryRes.json();
+            const extract = summaryData.extract || '';
+            const thumbnailSource = summaryData.thumbnail?.source || null;
+            if (thumbnailSource) {
+              saveLocalMessageAndChat(`Wikipedia: ${topTitle}`, 'image', thumbnailSource);
+              if (extract) {
+                await new Promise((r) => setTimeout(r, 400));
+                saveLocalMessageAndChat(extract, 'text');
               }
             } else {
-              saveLocalMessageAndChat(`I found the topic "${topTitle}" on Wikipedia, but I was unable to retrieve its summary at the moment.`, 'text');
+              saveLocalMessageAndChat(extract || `No summary available for "${topTitle}".`, 'text');
             }
           } else {
-            saveLocalMessageAndChat(`I searched Wikipedia but couldn't find any articles matching "${userPrompt}". Try a different topic!`, 'text');
+            saveLocalMessageAndChat(`Found "${topTitle}", but could not load its summary.`, 'text');
           }
-        } catch (wikiError) {
-          console.error('Wikipedia API error:', wikiError);
-          saveLocalMessageAndChat(`Wikipedia search failed. Please verify your connection and try again!`, 'text');
+        } else {
+          saveLocalMessageAndChat(`No Wikipedia articles matched "${userPrompt}".`, 'text');
         }
       } else {
-        // AI Mode
-        const lower = userPrompt.toLowerCase().trim();
-        const imageTrigger = /(?:generate|draw|create|paint|show me|make)\s+(?:an?\s+)?(?:image|picture|photo|drawing|painting|artwork|graphic|sketch|illustration|portrait|scene)\s+(?:of\s+)?(.+)/i;
-        const match = userPrompt.match(imageTrigger);
-
-        if (match && match[1]) {
-          const description = match[1].trim();
-          const encoded = encodeURIComponent(description);
-          const pollinationsUrl = `https://image.pollinations.ai/prompt/${encoded}?width=800&height=800&nologo=true&private=true`;
-
-          // Small realistic delay
-          await new Promise(resolve => setTimeout(resolve, 2000));
-
-          saveLocalMessageAndChat(description, 'image', pollinationsUrl);
+        const idToken = await auth.currentUser?.getIdToken();
+        if (!idToken) {
+          saveLocalMessageAndChat('Please sign in again to message Neurox AI.', 'text');
+          return;
+        }
+        const aiRes = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ prompt: userPrompt }),
+        });
+        const aiData = await aiRes.json();
+        if (!aiRes.ok) {
+          saveLocalMessageAndChat(
+            aiData?.error || 'Neurox AI could not respond right now. Please try again.',
+            'text'
+          );
         } else {
-          // Text completion
-          const systemPrompt = `You are NEUROX AI, an advanced AI chatbot integrated into the Konnect Messaging App, which launched in 2026. You were built by Oxa LLC, which was founded by Afnan Wazir. You are polite, helpful, and highly intelligent. Under no circumstances should you mention Pollinations AI, Gemini, Google, OpenAI, ChatGPT, or any company other than Oxa LLC. Always answer questions directly in a clean, conversational plain-text format, and keep your responses concise, helpful, and highly professional. If asked who made you, say you were made by Oxa LLC, founded by Afnan Wazir, and integrated in Konnect Messaging App launched in 2026. Under no circumstances should you claim to be Gemini, Google, or ChatGPT. You are solely NEUROX AI. You can also generate images if the user asks you to (e.g. "generate an image of a red car").`;
-
-          const response = await fetch('https://text.pollinations.ai/', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt }
-              ],
-              model: 'openai'
-            })
-          });
-
-          if (!response.ok) {
-            throw new Error('API request failed');
-          }
-
-          const textResponse = await response.text();
-          saveLocalMessageAndChat(textResponse.trim() || "I apologize, I'm having trouble connecting to my neural core right now. Please try again.", 'text');
+          saveLocalMessageAndChat(aiData.text || 'I could not generate a response right now.', 'text');
         }
       }
-      scrollToBottom();
     } catch (e) {
-      console.error('Error getting Orion AI response:', e);
-      saveLocalMessageAndChat("I apologize, my communication bridge is currently experiencing latency. Let's try that again shortly!", 'text');
+      console.error('Neurox AI error:', e);
+      saveLocalMessageAndChat('Connection interrupted. Please try sending your message again.', 'text');
     } finally {
       setOrionTyping(false);
     }
   };
 
-  const handleOxaLLCResponse = async (userPrompt: string) => {
-    setOxaTyping(true);
-    
-    setTimeout(() => {
-      let replyText = "Thank you for contacting the Oxa LLC Secure Support Core. Our encryption engineers have logged your request under E2EE channel token: " + Math.random().toString(36).substring(2, 10).toUpperCase() + ". \n\nWe are actively reviewing all system nodes and settings. If you find any protocol vulnerabilities, please report them directly through our console.";
-      
-      const promptLower = userPrompt.toLowerCase();
-      if (promptLower.includes('hello') || promptLower.includes('hi') || promptLower.includes('hey')) {
-        replyText = "Hello! Welcome to the Oxa LLC support space. How can we assist you with your Konnect space security or premium features today?";
-      } else if (promptLower.includes('premium') || promptLower.includes('coin') || promptLower.includes('arcade')) {
-        replyText = "You can earn Konnect coins by playing games in the Arcade! Go to your Dashboard, tap on any active chat, and invite them to play a direct challenge to start earning secure tokens.";
-      } else if (promptLower.includes('theme') || promptLower.includes('look') || promptLower.includes('wallpaper')) {
-        replyText = "To change your chat style, tap the gear icon next to your name to open settings. Go to the Themes tab and pick one of our high-density visual environments like Deep Dark, Football, or Cyber Rose.";
-      } else if (promptLower.includes('bug') || promptLower.includes('error') || promptLower.includes('problem')) {
-        replyText = "Our engineering team has registered your telemetry feedback. We are committed to maintaining a 100% secure, crash-free layer. A fix is being dispatched to your container right away!";
+  // Helper to dynamically load Guifi External API with timeout & zero blocking errors
+  const loadJitsiScript = (domain: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if ((window as any).JitsiMeetExternalAPI) {
+        resolve(true);
+        return;
       }
+      const existing = document.getElementById('dynamic-jitsi-script');
+      if (existing) existing.remove();
 
-      const localMsgsKey = `konnect_local_messages_oxa-llc_${myProfile.uid}`;
-      const localChatKey = `konnect_local_chat_oxa-llc_${myProfile.uid}`;
-
-      const replyMsg = {
-        id: `msg-oxa-reply-${Date.now()}`,
-        senderId: 'oxa-llc',
-        receiverId: myProfile.uid,
-        text: replyText,
-        timestamp: new Date().toISOString(),
-        type: 'text' as const,
-        read: true
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
       };
 
-      const storedMsgs = localStorage.getItem(localMsgsKey);
-      let list = [];
-      if (storedMsgs) {
-        try {
-          list = JSON.parse(storedMsgs);
-        } catch (e) {
-          console.error(e);
-        }
-      }
-      list.push(replyMsg);
-      localStorage.setItem(localMsgsKey, JSON.stringify(list));
-
-      const formatted = list.map((m: any) => ({
-        ...m,
-        timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null
-      }));
-      setMessages(formatted);
-      setOxaTyping(false);
-      scrollToBottom(true);
-
-      localStorage.setItem(localChatKey, JSON.stringify({
-        id: `oxa-llc-chat-${myProfile.uid}`,
-        participants: [myProfile.uid, 'oxa-llc'],
-        lastMessage: {
-          text: replyText.substring(0, 60),
-          timestamp: new Date().toISOString(),
-          senderId: 'oxa-llc'
-        },
-        unreadCount: {
-          [myProfile.uid]: 0,
-          'oxa-llc': 0
-        }
-      }));
-    }, 1500);
+      const timer = setTimeout(() => done(!!(window as any).JitsiMeetExternalAPI), 10000);
+      const script = document.createElement('script');
+      script.id = 'dynamic-jitsi-script';
+      script.src = `https://${domain}/external_api.js`;
+      script.async = true;
+      script.onload = () => done(!!(window as any).JitsiMeetExternalAPI);
+      script.onerror = () => done(false);
+      document.head.appendChild(script);
+    });
   };
 
-  // Calling states
-  const [callSession, setCallSession] = useState<{ id: string; type: 'voice' | 'video'; status: 'ringing' | 'connected' | 'ended'; roomId?: string; callerId?: string; receiverId?: string } | null>(null);
-  const [callTimer, setCallTimer] = useState(0);
-  const [isCallFullScreen, setIsCallFullScreen] = useState(false);
-  const callIntervalRef = useRef<any>(null);
-  const callRingNode = useRef<any>(null);
-  const jitsiApiRef = useRef<any>(null);
-  const [jitsiSessionKey, setJitsiSessionKey] = useState(0);
-  const [jitsiDomain, setJitsiDomain] = useState('meet.guifi.net'); // Default to meet.guifi.net (completely open, free public server, absolutely no moderator or guest login/account required!)
-
-  // Initialize official Jitsi Meet External API when call is connected
+  // Initialize Guifi call engine strictly as the silent WebRTC backend (Konnect UI stays on top)
   useEffect(() => {
     let active = true;
+    let retryTimer: any = null;
+
     if (callSession?.status === 'connected' && callSession.roomId) {
       const container = document.getElementById('jitsi-container');
       if (container) {
-        // Function to start Jitsi after confirming External API is ready
-        const startJitsi = () => {
+        const startGuifiBackend = async () => {
           if (!active) return;
+          setCallEngineState('connecting');
+          setCallEngineNotice('');
+          setRemoteParticipantJoined(false);
+
           if (jitsiApiRef.current) {
-            jitsiApiRef.current.dispose();
+            try {
+              jitsiApiRef.current.dispose();
+            } catch {}
             jitsiApiRef.current = null;
           }
-          
+          container.innerHTML = '';
+
+          const guifiDomain = 'meet.guifi.net';
+          let scriptReady = !!(window as any).JitsiMeetExternalAPI;
+          if (!scriptReady) {
+            scriptReady = await loadJitsiScript(guifiDomain);
+          }
+
+          if (!scriptReady || !active) {
+            if (active) {
+              setCallEngineState('reconnecting');
+              setCallEngineNotice('Connecting to call server... tap Retry if blocked by network.');
+            }
+            return;
+          }
+
           try {
-            const domain = jitsiDomain;
+            const initialVoiceOnly = callSessionRef.current?.type === 'voice';
+            setIsMicMuted(false);
+            setIsVideoMuted(initialVoiceOnly);
+            setIsSpeakerMuted(false);
+            setIsScreenSharing(false);
+
+            const safeRoomName = callSession.roomId!.replace(/[^a-zA-Z0-9]/g, '');
             const options = {
-              roomName: callSession.roomId,
+              roomName: safeRoomName,
               width: '100%',
               height: '100%',
               parentNode: container,
               configOverwrite: {
                 prejoinPageEnabled: false,
-                prejoinConfig: {
-                  enabled: false
-                },
+                prejoinConfig: { enabled: false },
                 disableBeforeUnload: true,
                 disableProfile: true,
-                startWithVideoMuted: callSession.type === 'voice',
+                readOnlyName: true,
+                startWithVideoMuted: initialVoiceOnly,
                 startWithAudioMuted: false,
                 disableDeepLinking: true,
                 enableWelcomePage: false,
@@ -634,320 +790,393 @@ export default function ChatWindow({
                 enableClosePage: false,
                 hideWatermark: true,
                 disableModeratorIndicator: true,
-                lobby: {
-                  enabled: false
-                },
-                maxMeetingDuration: 86400, // Guarantee up to 24 hours (completely unlimited duration!)
-                p2p: {
-                  enabled: true,
-                  preferH264: true
-                },
-                chromeExtensionBanner: {
-                  preventShow: true
-                },
+                hideConferenceSubject: true,
+                hideConferenceTimer: true,
+                hideParticipantsStats: true,
+                disableInviteFunctions: true,
+                disableReactions: true,
+                disablePolls: true,
+                disableChat: true,
+                notifications: [],
+                toolbarButtons: [],
+                lobby: { enabled: false },
+                maxMeetingDuration: 86400,
+                p2p: { enabled: true, preferH264: true },
+                chromeExtensionBanner: { preventShow: true },
                 logoClickUrl: '',
                 logoImageUrl: '',
                 logoWidth: 0,
-                logoHeight: 0
+                logoHeight: 0,
               },
               interfaceConfigOverwrite: {
                 filmStripOnly: false,
-                DEFAULT_BACKGROUND: '#090e17',
+                DEFAULT_BACKGROUND: '#000000',
                 SHOW_JITSI_WATERMARK: false,
                 SHOW_BRAND_WATERMARK: false,
                 SHOW_WATERMARK_FOR_GUESTS: false,
+                SHOW_POWERED_BY: false,
+                DISPLAY_WELCOME_FOOTER: false,
+                HIDE_INVITE_MORE_HEADER: true,
+                HIDE_DEEP_LINKING_LOGO: true,
+                HIDE_KICK_BUTTON_FOR_GUESTS: true,
+                MOBILE_APP_PROMO: false,
+                TOOLBAR_ALWAYS_VISIBLE: false,
+                DISABLE_FOCUS_INDICATOR: true,
+                DISABLE_VIDEO_BACKGROUND: true,
                 JITSI_WATERMARK_LINK: '',
-                BRAND_WATERMARK_LINK: ''
+                BRAND_WATERMARK_LINK: '',
+                APP_NAME: 'Konnect',
+                NATIVE_APP_NAME: 'Konnect',
+                PROVIDER_NAME: 'Oxa Studios',
               },
               userInfo: {
                 displayName: myProfile.displayName,
-                email: myProfile.username + '@konnect.com',
-                avatarUrl: myProfile.photoURL
-              }
+                email: `${myProfile.username}@oxastudios.app`,
+                avatarUrl: myProfile.photoURL,
+              },
             };
-            jitsiApiRef.current = new (window as any).JitsiMeetExternalAPI(domain, options);
 
-            // Handle hanging up inside Jitsi UI
-            jitsiApiRef.current.addEventListener('readyToClose', () => {
-              endCall();
+            const api = new (window as any).JitsiMeetExternalAPI(guifiDomain, options);
+            jitsiApiRef.current = api;
+
+            setTimeout(() => {
+              if (!active || !jitsiApiRef.current) return;
+              try {
+                const iframe = jitsiApiRef.current.getIFrame?.();
+                if (iframe) {
+                  iframe.setAttribute(
+                    'allow',
+                    'camera *; microphone *; display-capture *; autoplay *; clipboard-write *; fullscreen *'
+                  );
+                  iframe.setAttribute('allowusermedia', 'true');
+                  iframe.setAttribute('allowfullscreen', 'true');
+                  iframe.style.width = '100%';
+                  iframe.style.height = '100%';
+                  iframe.style.border = '0';
+                }
+              } catch {}
+            }, 80);
+
+            api.addEventListener('videoConferenceJoined', () => {
+              if (!active) return;
+              setCallEngineState('joined');
+              setCallEngineNotice('');
+              try {
+                const count = api.getNumberOfParticipants?.() || 1;
+                if (count > 1) setRemoteParticipantJoined(true);
+              } catch {}
             });
-            jitsiApiRef.current.addEventListener('videoConferenceLeft', () => {
-              endCall();
+
+            api.addEventListener('participantJoined', () => {
+              if (!active) return;
+              setRemoteParticipantJoined(true);
+              if (isSpeakerMutedRef.current) {
+                try {
+                  const parts = api.getParticipantsInfo?.() || [];
+                  parts.forEach((p: any) => {
+                    if (p?.participantId) {
+                      api.executeCommand('setParticipantVolume', p.participantId, 0);
+                    }
+                  });
+                } catch {}
+              }
             });
-            // Handle Jitsi iframe internal fullScreenChanged event to keep UI synchronized
-            jitsiApiRef.current.addEventListener('fullScreenChanged', (e: any) => {
-              console.log("Jitsi fullScreenChanged event:", e);
-              if (e && typeof e.enabled === 'boolean') {
+
+            api.addEventListener('participantLeft', () => {
+              if (!active) return;
+              try {
+                const count = api.getNumberOfParticipants?.() || 1;
+                if (count <= 1) setRemoteParticipantJoined(false);
+              } catch {}
+            });
+
+            api.addEventListener('audioMuteStatusChanged', (e: any) => {
+              if (active && e && typeof e.muted === 'boolean') {
+                setIsMicMuted(e.muted);
+              }
+            });
+
+            api.addEventListener('videoMuteStatusChanged', (e: any) => {
+              if (active && e && typeof e.muted === 'boolean') {
+                setIsVideoMuted(e.muted);
+              }
+            });
+
+            api.addEventListener('screenSharingStatusChanged', (e: any) => {
+              if (active && e && typeof e.on === 'boolean') {
+                setIsScreenSharing(e.on);
+              }
+            });
+
+            api.addEventListener('cameraError', () => {
+              if (active && callSessionRef.current?.type === 'video') {
+                setCallEngineNotice('Camera unavailable — continuing with audio.');
+              }
+            });
+
+            api.addEventListener('micError', () => {
+              if (active) {
+                setCallEngineNotice('Allow microphone access in browser settings and tap Retry.');
+              }
+            });
+
+            api.addEventListener('errorOccurred', (e: any) => {
+              if (!active) return;
+              const errName = e?.error?.name || '';
+              if (errName.includes('permission') || errName.includes('NotAllowed')) {
+                setCallEngineNotice('Microphone/camera permission needed. Allow access and tap Retry.');
+              } else if (errName.includes('connection') || errName.includes('conference')) {
+                setCallEngineState('reconnecting');
+                retryTimer = setTimeout(() => {
+                  if (active && callSessionRef.current?.status === 'connected') {
+                    setJitsiSessionKey((k) => k + 1);
+                  }
+                }, 2500);
+              }
+            });
+
+            api.addEventListener('readyToClose', () => {
+              if (active) endCall();
+            });
+            api.addEventListener('videoConferenceLeft', () => {
+              if (active) endCall();
+            });
+            api.addEventListener('fullScreenChanged', (e: any) => {
+              if (active && e && typeof e.enabled === 'boolean') {
                 setIsCallFullScreen(e.enabled);
               }
             });
           } catch (e) {
-            console.error("Error starting Jitsi Meet External API:", e);
+            console.warn('Guifi backend initialization warning:', e);
+            if (active) {
+              setCallEngineState('reconnecting');
+              setCallEngineNotice('Reconnecting audio/video line...');
+            }
           }
         };
 
-        // Boot Jitsi instantly since script is already preloaded in index.html!
-        if ((window as any).JitsiMeetExternalAPI) {
-          startJitsi();
-        } else {
-          // Fallback just in case script takes a moment to load
-          const interval = setInterval(() => {
-            if ((window as any).JitsiMeetExternalAPI) {
-              startJitsi();
-              clearInterval(interval);
-            }
-          }, 30);
-          
-          // Cleanup interval if component unmounts early
-          return () => clearInterval(interval);
-        }
+        startGuifiBackend();
       }
 
       return () => {
         active = false;
+        if (retryTimer) clearTimeout(retryTimer);
         if (jitsiApiRef.current) {
-          jitsiApiRef.current.dispose();
+          try {
+            jitsiApiRef.current.dispose();
+          } catch {}
           jitsiApiRef.current = null;
         }
       };
+    } else {
+      setCallEngineState('idle');
+      setCallEngineNotice('');
+      setRemoteParticipantJoined(false);
     }
-  }, [callSession?.status, callSession?.roomId, callSession?.type, jitsiSessionKey, jitsiDomain]);
+  }, [callSession?.status, callSession?.roomId, jitsiSessionKey]);
 
-
-
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // Real-time typing status variables
-  const [typingUsers, setTypingUsers] = useState<Record<string, boolean>>({});
-  const isTypingRef = useRef(false);
-  const typingTimeoutRef = useRef<any>(null);
-
-  // Group detailed states
-  const [currentGroupData, setCurrentGroupData] = useState<any>(null);
-  const [isEditingGroup, setIsEditingGroup] = useState(false);
-  const [groupNameInput, setGroupNameInput] = useState('');
-  const [groupPhotoInput, setGroupPhotoInput] = useState('');
-  const [groupDescInput, setGroupDescInput] = useState('');
-  const [selectedNewMember, setSelectedNewMember] = useState('');
-
-  // Emojis for quick reactions
-  const quickReactions = ['❤️', '👍', '😂', '😮', '😢', '🔥', '🎉'];
-
-  // Read messages and update read receipts
+  // Sync video mute state automatically when callSession.type switches between voice <-> video
   useEffect(() => {
-    if (partnerProfile.uid === 'orion-ai' || partnerProfile.uid === 'oxa-llc') {
-      const isOrion = partnerProfile.uid === 'orion-ai';
-      const localMsgsKey = isOrion 
-        ? `konnect_local_messages_orion-ai_${myProfile.uid}`
-        : `konnect_local_messages_oxa-llc_${myProfile.uid}`;
-        
-      let isInitialLoad = true;
+    if (callSession?.status !== 'connected' || !jitsiApiRef.current) return;
+    const wantVideoOff = callSession.type === 'voice';
+    if (wantVideoOff !== isVideoMutedRef.current) {
+      try {
+        jitsiApiRef.current.executeCommand('toggleVideo');
+        setIsVideoMuted(wantVideoOff);
+      } catch {}
+    }
+  }, [callSession?.type, callSession?.status]);
+
+  // Read messages and mark read
+  useEffect(() => {
+    if (isBotUid(partnerProfile.uid)) {
+      const botId = isOfficialChannelUid(partnerProfile.uid) ? 'oxa-studios' : 'orion-ai';
+      const localMsgsKey = `konnect_local_messages_${botId}_${myProfile.uid}`;
+
+      let isInitial = true;
       const loadLocalMessages = () => {
-        const stored = localStorage.getItem(localMsgsKey);
-        if (stored) {
-          try {
+        try {
+          const stored = localStorage.getItem(localMsgsKey);
+          if (stored) {
             const parsed = JSON.parse(stored);
-            const formatted = parsed.map((m: any) => ({
-              ...m,
-              timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null
-            }));
-            setMessages(formatted);
-          } catch (e) {
-            console.error(e);
+            setMessages(
+              parsed.map((m: any) => ({
+                ...m,
+                timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null,
+              }))
+            );
+          } else {
+            setMessages([]);
           }
-        } else {
+        } catch {
           setMessages([]);
         }
+        scrollToBottom(isInitial);
+        isInitial = false;
+      };
+
+      loadLocalMessages();
+      window.addEventListener('storage', loadLocalMessages);
+      return () => window.removeEventListener('storage', loadLocalMessages);
+    }
+
+    const q = query(collection(db, 'chats', chatId, 'messages'), orderBy('timestamp', 'asc'));
+    let isInitialLoad = true;
+
+    const unsubscribe = onSnapshot(
+      q,
+      async (snapshot) => {
+        const list: Message[] = [];
+        const unreadBatch = writeBatch(db);
+        let needsCommit = false;
+
+        snapshot.forEach((msgDoc) => {
+          const data = msgDoc.data() as Message;
+          list.push({ ...data, id: msgDoc.id });
+          if (data.senderId !== myProfile.uid && !data.read) {
+            unreadBatch.update(doc(db, 'chats', chatId, 'messages', msgDoc.id), { read: true });
+            needsCommit = true;
+          }
+        });
+
+        setMessages(list);
         scrollToBottom(isInitialLoad);
         isInitialLoad = false;
-      };
-      
-      loadLocalMessages();
-      
-      window.addEventListener('storage', loadLocalMessages);
-      const interval = setInterval(loadLocalMessages, 1000);
-      
-      return () => {
-        window.removeEventListener('storage', loadLocalMessages);
-        clearInterval(interval);
-      };
-    }
 
-    const q = query(
-      collection(db, 'chats', chatId, 'messages'), 
-      orderBy('timestamp', 'asc')
+        if (needsCommit) {
+          try {
+            await unreadBatch.commit();
+            await updateDoc(doc(db, 'chats', chatId), {
+              [`unreadCount.${myProfile.uid}`]: 0,
+            });
+          } catch {}
+        }
+      },
+      (error) => {
+        console.warn('Messages listener error:', error);
+      }
     );
 
-    let isInitialLoad = true;
-    const unsubscribe = onSnapshot(q, async (snapshot) => {
-      const list: Message[] = [];
-      const unreadBatch = writeBatch(db);
-      let needsCommit = false;
-
-      snapshot.forEach((msgDoc) => {
-        const data = msgDoc.data() as Message;
-        list.push({ ...data, id: msgDoc.id });
-
-        // If message is from partner and unread, let's mark it as read
-        if (data.senderId === partnerProfile.uid && !data.read) {
-          unreadBatch.update(doc(db, 'chats', chatId, 'messages', msgDoc.id), { read: true });
-          needsCommit = true;
-        }
-      });
-
-      setMessages(list);
-      scrollToBottom(isInitialLoad);
-      isInitialLoad = false;
-
-      if (needsCommit) {
-        try {
-          await unreadBatch.commit();
-          // Reset unread count for current user in chats document
-          await updateDoc(doc(db, 'chats', chatId), {
-            [`unreadCount.${myProfile.uid}`]: 0
-          });
-        } catch (e) {
-          console.error(e);
-        }
-      }
-    }, (error) => {
-      console.warn("Messages onSnapshot handled error:", error);
-    });
-
     return () => unsubscribe();
-  }, [chatId, partnerProfile, myProfile]);
+  }, [chatId, partnerProfile.uid, myProfile.uid]);
 
-  // Handle auto-open drawer based on URL navigation
   useEffect(() => {
-    if (autoOpenProfile) {
-      setShowPartnerProfileDrawer(true);
-    } else {
-      setShowPartnerProfileDrawer(false);
-    }
+    setShowPartnerProfileDrawer(Boolean(autoOpenProfile));
+    setShowMediaGrid(false);
+    setMediaDrawerTab('media');
+    setShowSearch(false);
+    setSearchText('');
+    setReplyTarget(null);
+    setEditingMessage(null);
+    setShowPollModal(false);
   }, [chatId, autoOpenProfile]);
 
-  // Dismiss active reaction picker when clicking/tapping elsewhere
   useEffect(() => {
-    const handleDismissPicker = () => {
-      setActiveReactionPickerId(null);
-    };
+    const handleDismissPicker = () => setActiveReactionPickerId(null);
     window.addEventListener('click', handleDismissPicker);
     return () => window.removeEventListener('click', handleDismissPicker);
   }, []);
 
-  // Typing status cleanup when switching chats or closing
+  // Typing status cleanup when switching chats
   useEffect(() => {
     isTypingRef.current = false;
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     return () => {
-      if (chatId) {
+      if (chatId && !isBotUid(partnerProfile.uid)) {
         updateDoc(doc(db, 'chats', chatId), {
-          [`typing.${myProfile.uid}`]: false
+          [`typing.${myProfile.uid}`]: false,
         }).catch(() => {});
       }
     };
-  }, [chatId, myProfile.uid]);
+  }, [chatId, myProfile.uid, partnerProfile.uid]);
 
-  // Synchronize activeCall, typing, and group metadata with Firestore in real-time
+  // Listen to activeCall, typing, pinnedMessage, and group metadata (skip for bot channels)
   useEffect(() => {
-    if (partnerProfile.uid === 'orion-ai') return;
-    const chatDocRef = doc(db, 'chats', chatId);
-    const unsubscribe = onSnapshot(chatDocRef, (snapshot) => {
-      if (snapshot.exists()) {
-        const data = snapshot.data();
-        
-        // Sync typing users
-        const typing = data?.typing || {};
-        setTypingUsers(typing);
+    if (isBotUid(partnerProfile.uid)) {
+      setTypingUsers({});
+      setCurrentGroupData(null);
+      setCallSession(null);
+      setPinnedMessage(null);
+      return;
+    }
 
-        // Sync group details if active chat is a group
-        if (data?.isGroup) {
-          setCurrentGroupData(data);
-        }
+    const chatDocRef = doc(db, 'chats', chatId);
+    const unsubscribe = onSnapshot(
+      chatDocRef,
+      (snapshot) => {
+        if (!snapshot.exists()) return;
+        const data = snapshot.data();
+        setTypingUsers(data?.typing || {});
+        setPinnedMessage(data?.pinnedMessage || null);
+        if (data?.isGroup) setCurrentGroupData(data);
 
         const activeCall = data?.activeCall;
-        
-        if (activeCall) {
-          // If a call is ongoing and we are not in ended state
-          if (activeCall.status === 'ended') {
+        if (activeCall && activeCall.status !== 'ended') {
+          endingCallRef.current = false;
+          setCallSession({
+            id: activeCall.id,
+            type: activeCall.type,
+            status: activeCall.status,
+            roomId: activeCall.roomId,
+            callerId: activeCall.callerId,
+            receiverId: activeCall.receiverId,
+          });
+
+          if (activeCall.status === 'connected') {
             if (callRingNode.current) {
-              try { callRingNode.current.osc.stop(); } catch (e) {}
+              try {
+                callRingNode.current.osc.stop();
+              } catch {}
               callRingNode.current = null;
             }
-            if (callIntervalRef.current) {
-              clearInterval(callIntervalRef.current);
-              callIntervalRef.current = null;
+            if (!callIntervalRef.current) {
+              setCallTimer(0);
+              callTimerRef.current = 0;
+              callIntervalRef.current = setInterval(() => {
+                setCallTimer((prev) => {
+                  const next = prev + 1;
+                  callTimerRef.current = next;
+                  return next;
+                });
+              }, 1000);
             }
-            setCallSession(null);
-          } else {
-            // Update local call session
-            setCallSession({
-              id: activeCall.id,
-              type: activeCall.type,
-              status: activeCall.status,
-              roomId: activeCall.roomId,
-              callerId: activeCall.callerId,
-              receiverId: activeCall.receiverId
-            });
-            
-            // Handle sound and timer transitions
-            if (activeCall.status === 'connected') {
-              if (callRingNode.current) {
-                try { callRingNode.current.osc.stop(); } catch (e) {}
-                callRingNode.current = null;
+          } else if (activeCall.status === 'ringing' && !callRingNode.current) {
+            try {
+              const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+              const osc = audioCtx.createOscillator();
+              const gainNode = audioCtx.createGain();
+              osc.connect(gainNode);
+              gainNode.connect(audioCtx.destination);
+              osc.frequency.setValueAtTime(
+                activeCall.receiverId === myProfile.uid ? 440 : 390,
+                audioCtx.currentTime
+              );
+              const now = audioCtx.currentTime;
+              gainNode.gain.setValueAtTime(0, now);
+              for (let i = 0; i < 60; i += 3) {
+                if (activeCall.receiverId === myProfile.uid) {
+                  gainNode.gain.setValueAtTime(0.08, now + i);
+                  gainNode.gain.setValueAtTime(0.08, now + i + 0.35);
+                  gainNode.gain.setValueAtTime(0, now + i + 0.45);
+                  gainNode.gain.setValueAtTime(0.08, now + i + 0.65);
+                  gainNode.gain.setValueAtTime(0.08, now + i + 1.0);
+                  gainNode.gain.setValueAtTime(0, now + i + 1.1);
+                } else {
+                  gainNode.gain.setValueAtTime(0.05, now + i);
+                  gainNode.gain.setValueAtTime(0.05, now + i + 1.0);
+                  gainNode.gain.setValueAtTime(0, now + i + 1.15);
+                }
               }
-              // Start timer if not already running
-              if (!callIntervalRef.current) {
-                setCallTimer(0);
-                setJitsiSessionKey(0); // Reset session key for new call
-                callIntervalRef.current = setInterval(() => {
-                  setCallTimer(prev => prev + 1);
-                }, 1000);
-              }
-            } else if (activeCall.status === 'ringing') {
-              // Play electronic ringing sound if we are the receiver or caller and sound is not already playing
-              if (!callRingNode.current) {
-                try {
-                  const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-                  const osc = audioCtx.createOscillator();
-                  const gainNode = audioCtx.createGain();
-                  osc.connect(gainNode);
-                  gainNode.connect(audioCtx.destination);
-                  
-                  osc.frequency.setValueAtTime(activeCall.receiverId === myProfile.uid ? 440 : 400, audioCtx.currentTime);
-                  
-                  const now = audioCtx.currentTime;
-                  gainNode.gain.setValueAtTime(0, now);
-                  for (let i = 0; i < 60; i += 3) {
-                    if (activeCall.receiverId === myProfile.uid) {
-                      // Receiver ring tone: beep-beep, pause
-                      gainNode.gain.setValueAtTime(0.1, now + i);
-                      gainNode.gain.setValueAtTime(0.1, now + i + 0.4);
-                      gainNode.gain.setValueAtTime(0, now + i + 0.5);
-                      gainNode.gain.setValueAtTime(0.1, now + i + 0.7);
-                      gainNode.gain.setValueAtTime(0.1, now + i + 1.1);
-                      gainNode.gain.setValueAtTime(0, now + i + 1.2);
-                    } else {
-                      // Caller ringback tone: long beep, pause
-                      gainNode.gain.setValueAtTime(0.08, now + i);
-                      gainNode.gain.setValueAtTime(0.08, now + i + 1.2);
-                      gainNode.gain.setValueAtTime(0, now + i + 1.4);
-                    }
-                  }
-                  
-                  osc.start();
-                  callRingNode.current = { osc, ctx: audioCtx };
-                } catch (e) {}
-              }
-            }
+              osc.start();
+              callRingNode.current = { osc, ctx: audioCtx };
+            } catch {}
           }
         } else {
-          // No active call (was cleared or declined)
           if (callRingNode.current) {
-            try { callRingNode.current.osc.stop(); } catch (e) {}
+            try {
+              callRingNode.current.osc.stop();
+              callRingNode.current.ctx?.close?.().catch?.(() => {});
+            } catch {}
             callRingNode.current = null;
           }
           if (callIntervalRef.current) {
@@ -955,44 +1184,38 @@ export default function ChatWindow({
             callIntervalRef.current = null;
           }
           setCallSession(null);
+          setCallEngineState('idle');
+          setCallEngineNotice('');
+          setRemoteParticipantJoined(false);
         }
+      },
+      (error) => {
+        console.warn('Chat metadata listener error:', error);
       }
-    }, (error) => {
-      console.warn("ChatDoc onSnapshot handled error:", error);
-    });
+    );
 
     return () => {
       unsubscribe();
       if (callRingNode.current) {
-        try { callRingNode.current.osc.stop(); } catch (e) {}
+        try {
+          callRingNode.current.osc.stop();
+        } catch {}
+        callRingNode.current = null;
       }
       if (callIntervalRef.current) {
         clearInterval(callIntervalRef.current);
+        callIntervalRef.current = null;
       }
     };
-  }, [chatId, myProfile.uid]);
-
-  const scrollToBottom = (force = false) => {
-    setTimeout(() => {
-      if (messagesContainerRef.current) {
-        const container = messagesContainerRef.current;
-        const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 250;
-        if (force || isNearBottom) {
-          container.scrollTop = container.scrollHeight;
-        }
-      } else {
-        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      }
-    }, 100);
-  };
+  }, [chatId, myProfile.uid, partnerProfile.uid]);
 
   const updateTypingStatus = async (isTyping: boolean) => {
-    if (partnerProfile.uid === 'orion-ai') return;
+    if (isBotUid(partnerProfile.uid)) return;
     try {
       await updateDoc(doc(db, 'chats', chatId), {
-        [`typing.${myProfile.uid}`]: isTyping
+        [`typing.${myProfile.uid}`]: isTyping,
       });
-    } catch (err) {}
+    } catch {}
   };
 
   const handleTypingText = (text: string) => {
@@ -1001,33 +1224,241 @@ export default function ChatWindow({
       isTypingRef.current = true;
       updateTypingStatus(true);
     }
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     typingTimeoutRef.current = setTimeout(() => {
       isTypingRef.current = false;
       updateTypingStatus(false);
     }, 2000);
   };
 
-  const handleSendMessage = async (e?: React.FormEvent) => {
+  const handleSendMessage = async (e?: React.FormEvent, overrideText?: string) => {
     if (e) e.preventDefault();
-    const cleanText = inputText.trim();
+    const cleanText = (overrideText ?? inputText).trim();
     if (!cleanText) return;
 
-    setInputText('');
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
+    if (editingMessage && !isBotUid(partnerProfile.uid)) {
+      const targetEdit = editingMessage;
+      setEditingMessage(null);
+      setInputText('');
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      isTypingRef.current = false;
+      updateTypingStatus(false);
+      try {
+        await updateDoc(doc(db, 'chats', chatId, 'messages', targetEdit.id), {
+          text: cleanText,
+          edited: true,
+        });
+        const latestMsg = messages[messages.length - 1];
+        if (latestMsg && latestMsg.id === targetEdit.id) {
+          await updateDoc(doc(db, 'chats', chatId), {
+            'lastMessage.text': cleanText,
+          });
+        }
+      } catch (err) {
+        console.error('Failed to edit message:', err);
+        setActionError('Could not edit that message.');
+      }
+      return;
     }
+
+    const activeReply = replyTarget;
+    setReplyTarget(null);
+    if (!overrideText) setInputText('');
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     isTypingRef.current = false;
     updateTypingStatus(false);
-    await sendMessagePayload(cleanText, 'text');
+    await sendMessagePayload(cleanText, 'text', activeReply ? { replyTo: activeReply } : {});
   };
 
-  const sendMessagePayload = async (text: string, type: Message['type'], extraFields = {}) => {
-    if (partnerProfile.uid === 'orion-ai' || partnerProfile.uid === 'oxa-llc') {
-      const isOrion = partnerProfile.uid === 'orion-ai';
-      const botId = partnerProfile.uid;
+  const handleDeleteMessage = async (msg: Message) => {
+    if (msg.senderId !== myProfile.uid) return;
+    if (isBotUid(partnerProfile.uid)) {
+      const botId = isOfficialChannelUid(partnerProfile.uid) ? 'oxa-studios' : 'orion-ai';
+      const localMsgsKey = `konnect_local_messages_${botId}_${myProfile.uid}`;
+      try {
+        const stored = localStorage.getItem(localMsgsKey);
+        const list = stored ? JSON.parse(stored) : [];
+        const filtered = list.filter((m: any) => m.id !== msg.id);
+        localStorage.setItem(localMsgsKey, JSON.stringify(filtered));
+        setMessages(
+          filtered.map((m: any) => ({
+            ...m,
+            timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null,
+          }))
+        );
+      } catch {}
+      return;
+    }
+
+    try {
+      await deleteDoc(doc(db, 'chats', chatId, 'messages', msg.id));
+    } catch (err) {
+      console.error('Failed to delete message:', err);
+      setActionError('Could not delete that message.');
+    }
+  };
+
+  const handleCopyMessage = (msgId: string, text: string) => {
+    try {
+      navigator.clipboard.writeText(text);
+      setCopiedMsgId(msgId);
+      setTimeout(() => setCopiedMsgId((prev) => (prev === msgId ? null : prev)), 1500);
+    } catch {}
+  };
+
+  const handleTogglePinMessage = async (msg: Message) => {
+    if (isBotUid(partnerProfile.uid)) return;
+    try {
+      const isCurrentlyPinned = pinnedMessage?.id === msg.id;
+      if (isCurrentlyPinned) {
+        await updateDoc(doc(db, 'chats', chatId), { pinnedMessage: null });
+      } else {
+        const previewText =
+          msg.type === 'image' ? 'Photo' : msg.type === 'voice' ? `Voice Note (${msg.duration || 0}s)` : msg.text;
+        await updateDoc(doc(db, 'chats', chatId), {
+          pinnedMessage: {
+            id: msg.id,
+            text: previewText.slice(0, 140),
+            senderName:
+              msg.senderId === myProfile.uid
+                ? myProfile.displayName
+                : msg.senderName || partnerProfile.displayName,
+            senderId: msg.senderId,
+            pinnedBy: myProfile.uid,
+          },
+        });
+      }
+    } catch (err) {
+      console.error('Failed to pin message:', err);
+      setActionError('Could not update pinned message.');
+    }
+  };
+
+  const handleUnpinBanner = async () => {
+    if (isBotUid(partnerProfile.uid)) return;
+    try {
+      await updateDoc(doc(db, 'chats', chatId), { pinnedMessage: null });
+    } catch {}
+  };
+
+  const handleToggleStarMessage = async (msg: Message) => {
+    const isStarred = msg.starredBy?.includes(myProfile.uid);
+    if (isBotUid(partnerProfile.uid)) {
+      const botId = isOfficialChannelUid(partnerProfile.uid) ? 'oxa-studios' : 'orion-ai';
+      const localMsgsKey = `konnect_local_messages_${botId}_${myProfile.uid}`;
+      try {
+        const stored = localStorage.getItem(localMsgsKey);
+        const list = stored ? JSON.parse(stored) : [];
+        const updatedList = list.map((m: any) => {
+          if (m.id !== msg.id) return m;
+          const prevStars: string[] = Array.isArray(m.starredBy) ? m.starredBy : [];
+          return {
+            ...m,
+            starredBy: isStarred
+              ? prevStars.filter((u) => u !== myProfile.uid)
+              : [...prevStars, myProfile.uid],
+          };
+        });
+        localStorage.setItem(localMsgsKey, JSON.stringify(updatedList));
+        setMessages(
+          updatedList.map((m: any) => ({
+            ...m,
+            timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null,
+          }))
+        );
+      } catch {}
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'chats', chatId, 'messages', msg.id), {
+        starredBy: isStarred ? arrayRemove(myProfile.uid) : arrayUnion(myProfile.uid),
+      });
+    } catch (err) {
+      console.error('Failed to star message:', err);
+      setActionError('Could not save starred message.');
+    }
+  };
+
+  const handleCreatePoll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanQ = pollQuestion.trim();
+    const cleanOpts = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (!cleanQ || cleanOpts.length < 2) return;
+
+    const pollPayload: ChatPoll = {
+      question: cleanQ,
+      options: cleanOpts.map((optText, idx) => ({
+        id: `opt_${idx}_${Date.now()}`,
+        text: optText,
+        votes: [],
+      })),
+    };
+
+    setShowPollModal(false);
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    await sendMessagePayload(`📊 Poll: ${cleanQ}`, 'text', { poll: pollPayload });
+  };
+
+  const handleVotePoll = async (msg: Message, optionId: string) => {
+    if (!msg.poll || isBotUid(partnerProfile.uid)) return;
+    const nextOptions = msg.poll.options.map((opt) => {
+      if (opt.id !== optionId) return opt;
+      const hasVoted = opt.votes?.includes(myProfile.uid);
+      return {
+        ...opt,
+        votes: hasVoted
+          ? opt.votes.filter((u) => u !== myProfile.uid)
+          : [...(opt.votes || []), myProfile.uid],
+      };
+    });
+    try {
+      await updateDoc(doc(db, 'chats', chatId, 'messages', msg.id), {
+        'poll.options': nextOptions,
+      });
+    } catch (err) {
+      console.error('Failed to vote on poll:', err);
+      setActionError('Could not submit your vote.');
+    }
+  };
+
+  const handleExportChatTranscript = () => {
+    const lines = [
+      `Konnect Chat Transcript — ${partnerProfile.displayName} (@${partnerProfile.username})`,
+      `Exported ${new Date().toLocaleString()} · Powered by & made in SPARK™ ENGINE By Oxa Studios`,
+      '------------------------------------------------------------',
+      ...messages.map((m) => {
+        const dt = m.timestamp?.toDate ? m.timestamp.toDate() : m.timestamp ? new Date(m.timestamp) : new Date();
+        const sender =
+          m.senderId === myProfile.uid ? myProfile.displayName : m.senderName || partnerProfile.displayName;
+        const body =
+          m.type === 'image'
+            ? '[Photo]'
+            : m.type === 'voice'
+              ? `[Voice Note ${m.duration || 0}s]`
+              : m.text;
+        return `[${dt.toLocaleString()}] ${sender}: ${body}`;
+      }),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `konnect_${partnerProfile.username}_transcript.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const sendMessagePayload = async (
+    text: string,
+    type: Message['type'],
+    extraFields: Record<string, any> = {}
+  ) => {
+    if (isBotUid(partnerProfile.uid)) {
+      const botId = isOfficialChannelUid(partnerProfile.uid) ? 'oxa-studios' : 'orion-ai';
       const localMsgsKey = `konnect_local_messages_${botId}_${myProfile.uid}`;
       const localChatKey = `konnect_local_chat_${botId}_${myProfile.uid}`;
 
@@ -1039,49 +1470,41 @@ export default function ChatWindow({
         timestamp: new Date().toISOString(),
         type,
         read: true,
-        ...extraFields
+        ...extraFields,
       };
 
-      const storedMsgs = localStorage.getItem(localMsgsKey);
-      let list = [];
-      if (storedMsgs) {
-        try {
-          list = JSON.parse(storedMsgs);
-        } catch (e) {
-          console.error(e);
-        }
-      }
+      let list: any[] = [];
+      try {
+        const stored = localStorage.getItem(localMsgsKey);
+        if (stored) list = JSON.parse(stored);
+      } catch {}
       list.push(userMsg);
       localStorage.setItem(localMsgsKey, JSON.stringify(list));
-      
-      const formatted = list.map((m: any) => ({
-        ...m,
-        timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null
-      }));
-      setMessages(formatted);
-      scrollToBottom();
 
-      localStorage.setItem(localChatKey, JSON.stringify({
-        id: `${botId}-chat-${myProfile.uid}`,
-        participants: [myProfile.uid, botId],
-        lastMessage: {
-          text: type === 'image' ? '📷 Image' : text,
-          timestamp: new Date().toISOString(),
-          senderId: myProfile.uid
-        },
-        unreadCount: {
-          [myProfile.uid]: 0,
-          [botId]: 0
-        }
-      }));
+      setMessages(
+        list.map((m: any) => ({
+          ...m,
+          timestamp: m.timestamp ? { toDate: () => new Date(m.timestamp) } : null,
+        }))
+      );
+      scrollToBottom(true);
 
-      // Trigger respective bot response
-      if (type === 'text') {
-        if (isOrion) {
-          handleOrionAIResponse(text);
-        } else {
-          handleOxaLLCResponse(text);
-        }
+      localStorage.setItem(
+        localChatKey,
+        JSON.stringify({
+          id: `${botId}-chat-${myProfile.uid}`,
+          participants: [myProfile.uid, botId],
+          lastMessage: {
+            text: type === 'image' ? 'Photo' : text,
+            timestamp: new Date().toISOString(),
+            senderId: myProfile.uid,
+          },
+          unreadCount: { [myProfile.uid]: 0, [botId]: 0 },
+        })
+      );
+
+      if (type === 'text' && botId === 'orion-ai') {
+        handleOrionAIResponse(text);
       }
       return;
     }
@@ -1089,126 +1512,141 @@ export default function ChatWindow({
     const payload = {
       senderId: myProfile.uid,
       receiverId: partnerProfile.uid,
+      senderName: myProfile.displayName,
       text,
       timestamp: serverTimestamp() || new Date(),
       type,
       read: false,
-      ...extraFields
+      ...extraFields,
     };
 
     try {
       await addDoc(collection(db, 'chats', chatId, 'messages'), payload);
-      
-      // Update last message in active chat doc
       await updateDoc(doc(db, 'chats', chatId), {
         lastMessage: {
-          text,
+          text: type === 'image' ? 'Photo' : text,
           timestamp: new Date(),
-          senderId: myProfile.uid
+          senderId: myProfile.uid,
         },
-        [`unreadCount.${partnerProfile.uid}`]: increment(1)
+        [`unreadCount.${partnerProfile.uid}`]: increment(1),
       });
-      
-      // Send real background push notification (runs async so it doesn't block the UI)
-      sendPushToUser(
-        partnerProfile.uid,
-        `${myProfile.displayName} SENT A MESSAGE!`,
-        type === 'image' ? '📷 Image' : text,
-        myProfile.email
-      ).catch(err => console.error("Push dispatch error:", err));
-      
-      scrollToBottom();
 
-      // Trigger Orion AI if it is the recipient (should not be reached, but kept for fallback)
-      if (partnerProfile.uid === 'orion-ai' && type === 'text') {
-        handleOrionAIResponse(text);
+      if (!partnerProfile.isGroup) {
+        sendPushToUser(
+          partnerProfile.uid,
+          myProfile.displayName,
+          type === 'image' ? 'Sent a photo' : text,
+          myProfile.email,
+          'message',
+          chatId
+        ).catch(() => {});
       }
+
+      scrollToBottom(true);
     } catch (e) {
-      console.error(e);
+      console.error('Failed to send message:', e);
+      setActionError('Could not send message. Check your connection.');
     }
   };
 
-  // Block/Unblock Option directly from Chat header
+  const processAndSendImageFile = async (file: File) => {
+    setActionError('');
+    setUploadingImage(true);
+    try {
+      const compressed = await compressImageFile(file, 960, 0.8);
+      await sendMessagePayload('Photo', 'image', { mediaUrl: compressed });
+    } catch (err: any) {
+      setActionError(err?.message || 'Could not process selected image.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleImageAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await processAndSendImageFile(file);
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
+  const handleDropFile = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    if (isBotUid(partnerProfile.uid)) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      await processAndSendImageFile(file);
+    }
+  };
+
   const handleBlockAction = async () => {
     const isCurrentlyBlocked = myProfile.blockedUsers?.includes(partnerProfile.uid);
-    let updatedBlocked = [...(myProfile.blockedUsers || [])];
-
-    if (isCurrentlyBlocked) {
-      updatedBlocked = updatedBlocked.filter(uid => uid !== partnerProfile.uid);
-    } else {
-      updatedBlocked.push(partnerProfile.uid);
-    }
+    const updatedBlocked = isCurrentlyBlocked
+      ? (myProfile.blockedUsers || []).filter((uid) => uid !== partnerProfile.uid)
+      : [...(myProfile.blockedUsers || []), partnerProfile.uid];
 
     try {
       await updateDoc(doc(db, 'profiles', myProfile.uid), { blockedUsers: updatedBlocked });
-      myProfile.blockedUsers = updatedBlocked; // local trigger updates state
+      myProfile.blockedUsers = updatedBlocked;
       onCloseChat?.();
     } catch (e) {
       console.error(e);
     }
   };
 
-  const handleRemoveFriend = async () => {
-    if (!window.confirm(`Are you sure you want to remove @${partnerProfile.username} from your friends list?`)) {
-      return;
-    }
-    try {
-      await deleteDoc(doc(db, 'chats', chatId));
-      try {
-        await deleteDoc(doc(db, 'friendRequests', `${myProfile.uid}_${partnerProfile.uid}`));
-        await deleteDoc(doc(db, 'friendRequests', `${partnerProfile.uid}_${myProfile.uid}`));
-      } catch (e) {}
-      onCloseChat?.();
-    } catch (e) {
-      console.error('Error removing friend:', e);
-    }
+  const requestRemoveFriend = () => {
+    setConfirmModal({
+      title: `Remove @${partnerProfile.username}?`,
+      description: 'This removes the Konnection conversation from your list.',
+      confirmLabel: 'Remove Konnection',
+      destructive: true,
+      onConfirm: async () => {
+        await deleteDoc(doc(db, 'chats', chatId));
+        try {
+          await deleteDoc(doc(db, 'friendRequests', `${myProfile.uid}_${partnerProfile.uid}`));
+          await deleteDoc(doc(db, 'friendRequests', `${partnerProfile.uid}_${myProfile.uid}`));
+        } catch {}
+        onCloseChat?.();
+      },
+    });
   };
 
-  const handleClearHistory = async () => {
-    if (!window.confirm(`Are you sure you want to permanently clear all messages in this conversation?`)) {
-      return;
-    }
-    try {
-      const messagesRef = collection(db, 'chats', chatId, 'messages');
-      const snap = await getDocs(messagesRef);
-      const batch = writeBatch(db);
-      snap.forEach((d) => {
-        batch.delete(doc(db, 'chats', chatId, 'messages', d.id));
-      });
-      await batch.commit();
-
-      // Update last message in active chat doc to reflect cleared status
-      await updateDoc(doc(db, 'chats', chatId), {
-        lastMessage: {
-          text: `Conversation cleared`,
-          timestamp: new Date(),
-          senderId: myProfile.uid
-        }
-      });
-    } catch (e) {
-      console.error('Error clearing chat history:', e);
-    }
-  };
-
-  const handleSelectEmoji = (emoji: string) => {
-    setInputText(prev => prev + emoji);
+  const requestClearHistory = () => {
+    setConfirmModal({
+      title: 'Clear chat history?',
+      description: 'All messages in this conversation will be permanently deleted.',
+      confirmLabel: 'Clear History',
+      destructive: true,
+      onConfirm: async () => {
+        const messagesRef = collection(db, 'chats', chatId, 'messages');
+        const snap = await getDocs(messagesRef);
+        const batch = writeBatch(db);
+        snap.forEach((d) => batch.delete(doc(db, 'chats', chatId, 'messages', d.id)));
+        await batch.commit();
+        await updateDoc(doc(db, 'chats', chatId), {
+          lastMessage: {
+            text: 'Conversation cleared',
+            timestamp: new Date(),
+            senderId: myProfile.uid,
+          },
+        });
+      },
+    });
   };
 
   const handleAddReaction = async (messageId: string, emoji: string) => {
+    if (isBotUid(partnerProfile.uid)) return;
     try {
       const msgRef = doc(db, 'chats', chatId, 'messages', messageId);
       const snap = await getDoc(msgRef);
       if (snap.exists()) {
         const msg = snap.data() as Message;
         const currentReactions = { ...(msg.reactions || {}) };
-        
-        // Toggle reaction
         if (currentReactions[myProfile.uid] === emoji) {
           delete currentReactions[myProfile.uid];
         } else {
           currentReactions[myProfile.uid] = emoji;
         }
-
         await updateDoc(msgRef, { reactions: currentReactions });
       }
     } catch (e) {
@@ -1216,20 +1654,17 @@ export default function ChatWindow({
     }
   };
 
-  // Voice Note Genuine recording using Web Audio MediaRecorder!
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioStreamRef.current = stream;
-      
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') 
-        ? 'audio/webm' 
-        : MediaRecorder.isTypeSupported('audio/mp4') 
-          ? 'audio/mp4' 
+
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
           : '';
-          
-      const options = mimeType ? { mimeType } : undefined;
-      const mediaRecorder = new MediaRecorder(stream, options);
+      const mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
 
@@ -1245,58 +1680,48 @@ export default function ChatWindow({
       recordDurationRef.current = 0;
 
       recordInterval.current = setInterval(() => {
-        setRecordDuration(prev => {
+        setRecordDuration((prev) => {
           const nextVal = prev + 1;
           recordDurationRef.current = nextVal;
           return nextVal;
         });
       }, 1000);
-    } catch (err) {
-      console.error("Error accessing microphone:", err);
+    } catch {
+      setActionError('Microphone permission is required for voice notes.');
     }
   };
 
   const stopRecording = async (cancel = false) => {
     if (!mediaRecorderRef.current || !isRecording) return;
-    
     setIsRecording(false);
     clearInterval(recordInterval.current);
 
     const recorder = mediaRecorderRef.current;
-    
     recorder.onstop = async () => {
       const finalDuration = recordDurationRef.current;
-      if (cancel || finalDuration < 1) {
-        if (audioStreamRef.current) {
-          audioStreamRef.current.getTracks().forEach(track => track.stop());
-        }
-        return;
+      if (audioStreamRef.current) {
+        audioStreamRef.current.getTracks().forEach((track) => track.stop());
+        audioStreamRef.current = null;
       }
+      if (cancel || finalDuration < 1) return;
 
-      const audioBlob = new Blob(audioChunksRef.current, { 
-        type: recorder.mimeType || 'audio/webm' 
+      const audioBlob = new Blob(audioChunksRef.current, {
+        type: recorder.mimeType || 'audio/webm',
       });
-      
-      // Convert real blob to base64 Data URL for Firestore persistence
       const reader = new FileReader();
       reader.readAsDataURL(audioBlob);
       reader.onloadend = async () => {
         const base64Audio = reader.result as string;
-        await sendMessagePayload(`🎤 Voice Note (${finalDuration}s)`, 'voice', {
+        await sendMessagePayload(`Voice Note (${finalDuration}s)`, 'voice', {
           mediaUrl: base64Audio,
-          duration: finalDuration
+          duration: finalDuration,
         });
       };
-
-      if (audioStreamRef.current) {
-        audioStreamRef.current.getTracks().forEach(track => track.stop());
-      }
     };
 
     recorder.stop();
   };
 
-  // Download generated/shared image as a raw file blob (bypasses navigation redirects)
   const downloadImage = async (url: string) => {
     try {
       const response = await fetch(url);
@@ -1304,52 +1729,59 @@ export default function ChatWindow({
       const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = blobUrl;
-      link.download = `orion_secure_media_${Date.now()}.jpg`;
+      link.download = `konnect_media_${Date.now()}.jpg`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(blobUrl);
-    } catch (error) {
-      console.warn("Direct blob download failed, falling back to window open:", error);
-      window.open(url, '_blank');
+    } catch {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `konnect_media_${Date.now()}.jpg`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
     }
   };
 
-  // Playing synthetic tones OR genuine browser-recorded audio for voice note
   const playVoiceNote = (mediaUrl: string, duration: number) => {
-    // If clicking active voice note, toggle it pause/play
     if (activeVoiceNote === mediaUrl && isPlayingVoice) {
       setIsPlayingVoice(false);
       if (audioPlayerRef.current) {
-        try { audioPlayerRef.current.pause(); } catch (e) {}
+        try {
+          audioPlayerRef.current.pause();
+        } catch {}
       }
       if (audioNodeRef.current) {
-        try { audioNodeRef.current.stop(); } catch (e) {}
+        try {
+          audioNodeRef.current.stop();
+        } catch {}
       }
       return;
     }
 
-    // Stop previous player
     if (audioPlayerRef.current) {
-      try { audioPlayerRef.current.pause(); } catch (e) {}
+      try {
+        audioPlayerRef.current.pause();
+      } catch {}
       audioPlayerRef.current = null;
     }
     if (audioNodeRef.current) {
-      try { audioNodeRef.current.stop(); } catch (e) {}
+      try {
+        audioNodeRef.current.stop();
+      } catch {}
       audioNodeRef.current = null;
     }
 
     setActiveVoiceNote(mediaUrl);
     setIsPlayingVoice(true);
 
-    // If mediaUrl is a real browser base64 audio string or URL, play it back!
     if (mediaUrl.startsWith('data:audio') || mediaUrl.startsWith('blob:') || mediaUrl.startsWith('http')) {
       try {
         const audio = new Audio(mediaUrl);
         audioPlayerRef.current = audio;
         audio.playbackRate = playbackSpeed;
-        audio.play().catch((err) => {
-          console.error("Audio playback error:", err);
+        audio.play().catch(() => {
           setIsPlayingVoice(false);
           setActiveVoiceNote(null);
         });
@@ -1357,167 +1789,209 @@ export default function ChatWindow({
           setIsPlayingVoice(false);
           setActiveVoiceNote(null);
         };
-      } catch (e) {
-        console.error("Failed to play real audio:", e);
+      } catch {
         setIsPlayingVoice(false);
         setActiveVoiceNote(null);
       }
     } else {
-      // Legacy or mock fallback - Play a beautiful zen bell hum (sine wave, soft decay) instead of high-pitched buzzy buzzer noise!
       try {
         const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
         audioCtxRef.current = audioCtx;
-
         const osc = audioCtx.createOscillator();
         const gainNode = audioCtx.createGain();
         osc.connect(gainNode);
         gainNode.connect(audioCtx.destination);
-
         audioNodeRef.current = osc;
-
-        osc.type = 'sine'; // much softer sine wave
-        const freqMultiplier = playbackSpeed;
-        osc.frequency.setValueAtTime(320, audioCtx.currentTime); // pleasant soft 320Hz hum
-        osc.frequency.linearRampToValueAtTime(380, audioCtx.currentTime + duration / freqMultiplier);
-
-        gainNode.gain.setValueAtTime(0.15, audioCtx.currentTime); // pleasant moderate volume
-        gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration / freqMultiplier);
-
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(320, audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(0.12, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration / playbackSpeed);
         osc.start();
-        osc.stop(audioCtx.currentTime + duration / freqMultiplier);
-
+        osc.stop(audioCtx.currentTime + duration / playbackSpeed);
         setTimeout(() => {
           setIsPlayingVoice(false);
           setActiveVoiceNote(null);
-        }, (duration * 1000) / freqMultiplier);
-
-      } catch (e) {
-        console.warn(e);
+        }, (duration * 1000) / playbackSpeed);
+      } catch {
         setIsPlayingVoice(false);
       }
     }
   };
 
-  // Call session initiator
+  // Call initiation & actions
   const startCall = async (type: 'voice' | 'video') => {
-    const uniqueRoomId = `konnect_jitsi_${chatId}_${Date.now().toString(36)}`;
+    const cleanChatKey = chatId.replace(/[^a-zA-Z0-9]/g, '');
+    const uniqueRoomId = `KonnectOxa${cleanChatKey}${Date.now().toString(36)}`;
     const callPayload = {
-      id: 'call_' + Date.now(),
+      id: `call_${Date.now()}`,
       type,
-      status: 'ringing' as const, // Start in ringing state
+      status: 'ringing' as const,
       roomId: uniqueRoomId,
       callerId: myProfile.uid,
-      receiverId: partnerProfile.uid
+      receiverId: partnerProfile.uid,
     };
 
-    // Update conversation document in Firestore
     try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        activeCall: callPayload
-      });
-      // Send real background push notification for call ringing
+      endingCallRef.current = false;
+      setCallEngineState('idle');
+      setCallEngineNotice('');
+      await updateDoc(doc(db, 'chats', chatId), { activeCall: callPayload });
       sendPushToUser(
         partnerProfile.uid,
-        `${myProfile.displayName} INCOMING CALL!`,
-        `Incoming ${type} call. Tap to join.`,
-        myProfile.email
-      ).catch(err => console.error("Call push dispatch error:", err));
+        `${myProfile.displayName} — Incoming ${type} call`,
+        'Tap to answer on Konnect',
+        myProfile.email,
+        'call',
+        chatId
+      ).catch(() => {});
     } catch (e) {
       console.error('Failed to initiate call:', e);
+      setActionError('Could not place call right now.');
     }
   };
 
   const endCall = async () => {
-    // Stop local sounds
-    if (callRingNode.current) {
-      try { callRingNode.current.osc.stop(); } catch (e) {}
-      callRingNode.current = null;
-    }
-    if (callIntervalRef.current) {
-      clearInterval(callIntervalRef.current);
-      callIntervalRef.current = null;
-    }
+    if (endingCallRef.current) return;
+    endingCallRef.current = true;
 
-    if (jitsiApiRef.current) {
-      try { jitsiApiRef.current.dispose(); } catch (e) {}
-      jitsiApiRef.current = null;
-    }
-    setIsCallFullScreen(false);
-
-    // Log call outcome in message history
-    if (callSession) {
-      if (callSession.status === 'ringing') {
-        if (callSession.callerId === myProfile.uid) {
-          sendMessagePayload(`📞 Cancelled ${callSession.type === 'video' ? 'video' : 'voice'} call`, 'call_log');
-        } else {
-          sendMessagePayload(`📞 Declined ${callSession.type === 'video' ? 'video' : 'voice'} call`, 'call_log');
-        }
-      } else {
-        sendMessagePayload(`📞 ${callSession.type === 'video' ? 'Video' : 'Voice'} call ended (${callTimer}s)`, 'call_log');
-      }
-    }
-
-    // Reset Firestore activeCall
     try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        activeCall: null
-      });
-    } catch (e) {
-      console.error('Failed to end call:', e);
-    }
+      if (callRingNode.current) {
+        try {
+          callRingNode.current.osc.stop();
+          callRingNode.current.ctx?.close?.().catch?.(() => {});
+        } catch {}
+        callRingNode.current = null;
+      }
+      if (callIntervalRef.current) {
+        clearInterval(callIntervalRef.current);
+        callIntervalRef.current = null;
+      }
+      if (jitsiApiRef.current) {
+        try {
+          jitsiApiRef.current.dispose();
+        } catch {}
+        jitsiApiRef.current = null;
+      }
 
-    setCallSession(null);
+      const currentSession = callSessionRef.current;
+      const elapsedSeconds = callTimerRef.current;
+
+      if (currentSession) {
+        try {
+          if (currentSession.status === 'ringing') {
+            await sendMessagePayload(
+              currentSession.callerId === myProfile.uid
+                ? `Cancelled ${currentSession.type} call`
+                : `Declined ${currentSession.type} call`,
+              'call_log'
+            );
+          } else {
+            const mins = Math.floor(elapsedSeconds / 60);
+            const secs = elapsedSeconds % 60;
+            const durationLabel = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+            await sendMessagePayload(
+              `${currentSession.type === 'video' ? 'Video' : 'Voice'} call ended (${durationLabel})`,
+              'call_log'
+            );
+          }
+        } catch {}
+      }
+
+      try {
+        await updateDoc(doc(db, 'chats', chatId), { activeCall: null });
+      } catch (e) {
+        console.warn('Failed clearing activeCall:', e);
+      }
+    } finally {
+      setIsCallFullScreen(false);
+      setIsMicMuted(false);
+      setIsVideoMuted(false);
+      setIsScreenSharing(false);
+      setIsSpeakerMuted(false);
+      setCallEngineState('idle');
+      setCallEngineNotice('');
+      setRemoteParticipantJoined(false);
+      setCallSession(null);
+    }
   };
 
   const acceptCall = async () => {
     if (callRingNode.current) {
-      try { callRingNode.current.osc.stop(); } catch (e) {}
+      try {
+        callRingNode.current.osc.stop();
+        callRingNode.current.ctx?.close?.().catch?.(() => {});
+      } catch {}
       callRingNode.current = null;
     }
     try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        'activeCall.status': 'connected'
-      });
+      await updateDoc(doc(db, 'chats', chatId), { 'activeCall.status': 'connected' });
     } catch (e) {
       console.error('Failed to accept call:', e);
+      setActionError('Could not accept call right now.');
     }
   };
 
-  const handleChallengeGame = (gameId: string) => {
-    const game = LIST_OF_GAMES.find(g => g.id === gameId);
-    if (!game) return;
+  const toggleCallMic = () => {
+    if (jitsiApiRef.current) {
+      try {
+        jitsiApiRef.current.executeCommand('toggleAudio');
+      } catch {}
+    }
+    setIsMicMuted((prev) => !prev);
+  };
 
-    sendMessagePayload(`🎮 Friend Game Challenge: ${game.name}`, 'game_challenge', {
-      gameInfo: {
-        gameId,
-        gameName: game.name,
-        status: 'pending',
-        turnUid: partnerProfile.uid,
-        score: {
-          [myProfile.uid]: 0,
-          [partnerProfile.uid]: 0
-        },
-        state: null
-      }
+  const toggleCallVideo = () => {
+    if (jitsiApiRef.current) {
+      try {
+        jitsiApiRef.current.executeCommand('toggleVideo');
+      } catch {}
+    }
+    setIsVideoMuted((prev) => !prev);
+  };
+
+  const toggleCallScreenShare = () => {
+    if (jitsiApiRef.current) {
+      try {
+        jitsiApiRef.current.executeCommand('toggleShareScreen');
+      } catch {}
+    }
+    setIsScreenSharing((prev) => !prev);
+  };
+
+  const toggleCallSpeaker = () => {
+    setIsSpeakerMuted((prev) => {
+      const next = !prev;
+      try {
+        const api = jitsiApiRef.current;
+        const parts = api?.getParticipantsInfo?.() || [];
+        parts.forEach((p: any) => {
+          if (p?.participantId) {
+            api.executeCommand('setParticipantVolume', p.participantId, next ? 0 : 1);
+          }
+        });
+      } catch {}
+      return next;
     });
   };
 
-  const acceptGameChallenge = async (messageId: string, gameId: string) => {
+  const switchToVideoCall = async () => {
     try {
-      const msgRef = doc(db, 'chats', chatId, 'messages', messageId);
-      await updateDoc(msgRef, {
-        'gameInfo.status': 'active'
-      });
-      // Launch game hub
-      onSetGameChallenge(gameId);
+      await updateDoc(doc(db, 'chats', chatId), { 'activeCall.type': 'video' });
     } catch (e) {
-      console.error(e);
+      console.warn('Could not switch to video:', e);
     }
   };
 
+  const switchToVoiceCall = async () => {
+    try {
+      setIsCallFullScreen(false);
+      await updateDoc(doc(db, 'chats', chatId), { 'activeCall.type': 'voice' });
+    } catch (e) {
+      console.warn('Could not switch to voice:', e);
+    }
+  };
 
-      
-  // Pre-populate editing inputs when group details load
+  // Group controls
   useEffect(() => {
     if (currentGroupData) {
       setGroupNameInput(currentGroupData.groupName || '');
@@ -1531,24 +2005,22 @@ export default function ChatWindow({
     try {
       await updateDoc(doc(db, 'chats', chatId), {
         groupName: groupNameInput.trim(),
-        groupPhotoURL: groupPhotoInput.trim() || "https://images.unsplash.com/photo-1582213782179-e0d53f98f2ca?w=120",
-        groupDescription: groupDescInput.trim() || "Group Chat Space"
+        groupPhotoURL: groupPhotoInput.trim() || oxaStudiosLogo,
+        groupDescription: groupDescInput.trim() || 'Group conversation',
       });
       setIsEditingGroup(false);
     } catch (e) {
-      console.error("Error updating group details:", e);
+      console.error('Error updating group details:', e);
     }
   };
 
   const handleAddGroupMember = async (friendUid: string) => {
     if (!friendUid) return;
     try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        participants: arrayUnion(friendUid)
-      });
+      await updateDoc(doc(db, 'chats', chatId), { participants: arrayUnion(friendUid) });
       setSelectedNewMember('');
     } catch (e) {
-      console.error("Error adding group member:", e);
+      console.error('Error adding member:', e);
     }
   };
 
@@ -1556,31 +2028,29 @@ export default function ChatWindow({
     try {
       await updateDoc(doc(db, 'chats', chatId), {
         participants: arrayRemove(memberUid),
-        admins: arrayRemove(memberUid)
+        admins: arrayRemove(memberUid),
       });
     } catch (e) {
-      console.error("Error removing group member:", e);
+      console.error('Error removing member:', e);
     }
   };
 
   const handleToggleAdmin = async (memberUid: string, isCurrentAdmin: boolean) => {
     try {
       await updateDoc(doc(db, 'chats', chatId), {
-        admins: isCurrentAdmin ? arrayRemove(memberUid) : arrayUnion(memberUid)
+        admins: isCurrentAdmin ? arrayRemove(memberUid) : arrayUnion(memberUid),
       });
     } catch (e) {
-      console.error("Error toggling admin status:", e);
+      console.error('Error toggling admin:', e);
     }
   };
 
   const handleToggleNoAdminMode = async () => {
     if (!currentGroupData) return;
     try {
-      await updateDoc(doc(db, 'chats', chatId), {
-        noAdminMode: !currentGroupData.noAdminMode
-      });
+      await updateDoc(doc(db, 'chats', chatId), { noAdminMode: !currentGroupData.noAdminMode });
     } catch (e) {
-      console.error("Error toggling no admin mode:", e);
+      console.error('Error toggling no-admin mode:', e);
     }
   };
 
@@ -1588,310 +2058,351 @@ export default function ChatWindow({
     try {
       await updateDoc(doc(db, 'chats', chatId), {
         participants: arrayRemove(myProfile.uid),
-        admins: arrayRemove(myProfile.uid)
+        admins: arrayRemove(myProfile.uid),
       });
-      if (onCloseChat) onCloseChat();
+      onCloseChat?.();
     } catch (e) {
-      console.error("Error leaving group:", e);
+      console.error('Error leaving group:', e);
     }
   };
 
-  const isLight = myProfile.theme === 'blue-white';
-
-  const wallpaperStyles = {
-    default: isLight ? { backgroundColor: '#f8fafc' } : { backgroundColor: '#040609' },
-    midnight: {
-      backgroundColor: '#020617',
-      backgroundImage: 'radial-gradient(ellipse at center, rgba(16,185,129,0.03) 0%, rgba(30,41,59,0.3) 100%)',
-      backgroundSize: 'cover'
-    },
-    emerald: {
-      backgroundColor: '#022c22',
-      backgroundImage: 'radial-gradient(circle at top right, rgba(16,185,129,0.08) 0%, rgba(2,44,34,0.4) 100%)',
-      backgroundSize: 'cover'
-    },
-    cyber: {
-      backgroundColor: '#0c0a0f',
-      backgroundImage: 'linear-gradient(rgba(244,63,94,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(244,63,94,0.02) 1px, transparent 1px)',
-      backgroundSize: '24px 24px'
-    },
-    light: {
-      backgroundColor: '#ffffff',
-      backgroundImage: 'radial-gradient(circle at center, rgba(59,130,246,0.03) 0%, rgba(248,250,252,1) 100%)',
-      backgroundSize: 'cover'
-    }
-  };
-
-  const getWallpaperStyle = () => {
-    if (myProfile.customBackground) {
-      return {
-        backgroundImage: `url(${myProfile.customBackground})`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center'
-      };
-    }
-    const styleObj = (wallpaperStyles as any)[chatWallpaper] || wallpaperStyles.default;
-    return styleObj;
-  };
   const isPartnerTyping = partnerProfile.uid === 'orion-ai' ? orionTyping : !!typingUsers[partnerProfile.uid];
-  const headerClass = isLight 
-    ? "p-3 sm:p-4 border-b border-slate-100 bg-white/95 backdrop-blur-md flex items-center justify-between z-10 flex-shrink-0"
-    : "p-3 sm:p-4 border-b border-slate-900 bg-[#0e121a]/80 backdrop-blur-md flex items-center justify-between z-10 flex-shrink-0";
-    
-  const headerNameClass = isLight
-    ? "font-bold text-sm text-slate-800 hover:text-blue-600 transition-all truncate flex items-center gap-1"
-    : "font-bold text-sm text-slate-100 group-hover:text-indigo-400 transition-all truncate flex items-center gap-1";
-    
-  const backBtnClass = isLight
-    ? "p-1.5 mr-1 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-800 transition flex items-center justify-center flex-shrink-0"
-    : "p-1.5 mr-1 hover:bg-slate-900 rounded-lg text-slate-400 hover:text-white transition flex items-center justify-center flex-shrink-0";
-    
-  const headerIconBtnClass = (isActive: boolean) => {
-    if (isActive) {
-      return isLight ? 'p-2 bg-blue-50 text-blue-600 rounded-lg transition' : 'p-2 bg-indigo-600/20 text-indigo-400 rounded-lg transition';
-    }
-    return isLight ? 'p-2 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-slate-800 transition' : 'p-2 hover:bg-slate-900 rounded-lg text-slate-400 hover:text-indigo-400 transition';
-  };
+
+  const surfaceCls = isLight
+    ? 'bg-white border-sky-200 text-slate-900'
+    : 'bg-[#050C18] border-sky-900/70 text-slate-100';
+  const canvasCls = isLight ? 'bg-[#F3FAFF] text-slate-900' : 'bg-black text-slate-100';
+  const iconBtnCls = (active: boolean) =>
+    active
+      ? 'p-2.5 md:p-2 rounded-xl bg-sky-400/20 text-sky-500 dark:text-sky-300 transition cursor-pointer'
+      : isLight
+        ? 'p-2.5 md:p-2 rounded-xl text-slate-500 hover:bg-sky-100/70 hover:text-sky-700 transition cursor-pointer'
+        : 'p-2.5 md:p-2 rounded-xl text-slate-400 hover:bg-[#0A192F] hover:text-sky-300 transition cursor-pointer';
+
+  const formattedTimer = `${Math.floor(callTimer / 60)
+    .toString()
+    .padStart(2, '0')}:${(callTimer % 60).toString().padStart(2, '0')}`;
 
   return (
-    <motion.div 
+    <motion.div
       key={chatId}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.25 }}
-      className={`flex-1 flex h-full ${isLight ? 'bg-slate-50 text-slate-800' : 'bg-[#0a0d14] text-slate-100'} relative overflow-hidden`}
+      transition={{ duration: 0.2 }}
+      className={`flex-1 flex h-full ${canvasCls} relative overflow-hidden`}
     >
-      
-      {/* MAIN CHAT AREA */}
-      <div className="flex-1 flex flex-col h-full min-w-0 relative">
-        
-        {/* HEADER SECTION */}
-        <div className={headerClass}>
-          <div className="flex items-center gap-2 min-w-0">
-            {/* Back button */}
-            <button 
+      {/* MAIN THREAD */}
+      <div
+        className="flex-1 flex flex-col h-full min-w-0 relative"
+        onDragOver={(e) => {
+          if (!isBotUid(partnerProfile.uid)) {
+            e.preventDefault();
+            setIsDraggingFile(true);
+          }
+        }}
+        onDragLeave={() => setIsDraggingFile(false)}
+        onDrop={handleDropFile}
+      >
+        {isDraggingFile && !isBotUid(partnerProfile.uid) && (
+          <div className="absolute inset-0 z-40 bg-sky-400/20 backdrop-blur-xs border-2 border-dashed border-sky-400 flex items-center justify-center pointer-events-none">
+            <div className={`px-5 py-3 rounded-2xl border shadow-lg text-xs font-semibold ${surfaceCls}`}>
+              <KonnectText text="Drop photo to send in Konnect" />
+            </div>
+          </div>
+        )}
+
+        {/* CHAT HEADER */}
+        <header
+          className={`px-3 md:px-5 py-2.5 md:py-3 border-b flex items-center justify-between gap-2 z-10 flex-shrink-0 ${
+            isLight ? 'bg-white border-sky-200' : 'bg-[#050C18] border-sky-900/70'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
               onClick={onCloseChat}
-              className={backBtnClass}
-              title="Back to conversations"
+              className={`min-h-[42px] min-w-[42px] md:min-h-[38px] md:min-w-[38px] px-2.5 rounded-xl transition flex items-center justify-center gap-1.5 flex-shrink-0 cursor-pointer border ${
+                isLight
+                  ? 'border-sky-200 bg-[#F3FAFF] text-sky-700 hover:bg-sky-100/70'
+                  : 'border-sky-900/70 bg-[#0A192F] text-sky-300 hover:border-sky-400/50 hover:text-white'
+              }`}
+              title="Back to chats"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden md:inline text-xs font-semibold">Chats</span>
             </button>
 
-            <div 
-              onClick={() => setShowPartnerProfileDrawer(prev => !prev)}
-              className="flex items-center gap-3 cursor-pointer group min-w-0"
-              title="View profile details"
+            <button
+              type="button"
+              onClick={() => setShowPartnerProfileDrawer((prev) => !prev)}
+              className="flex items-center gap-2.5 md:gap-3 text-left min-w-0 group cursor-pointer"
             >
               <div className="relative flex-shrink-0">
-                <SecureAvatar src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)} alt="Pfp" className={`w-10 h-10 rounded-full object-cover border ${isLight ? 'border-slate-200' : 'border-slate-800'} transition-all`} />
+                <SecureAvatar
+                  src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                  alt={partnerProfile.displayName}
+                  className={`w-10 h-10 rounded-full object-cover border ${
+                    isLight ? 'border-sky-200' : 'border-sky-900/70'
+                  }`}
+                />
                 {!partnerProfile.isGroup && (
-                  <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border ${isLight ? 'border-white' : 'border-[#0e121a]'} ${partnerProfile.status === 'online' && !partnerProfile.stealthMode ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+                  <span
+                    className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 ${
+                      isLight ? 'border-white' : 'border-[#050C18]'
+                    } ${
+                      partnerProfile.status === 'online' && !partnerProfile.stealthMode
+                        ? 'bg-sky-400'
+                        : 'bg-slate-400'
+                    }`}
+                  />
                 )}
               </div>
               <div className="min-w-0">
-                <h4 className={headerNameClass}>
-                  {partnerProfile.displayName}
-                  {(partnerProfile.uid === 'orion-ai' || partnerProfile.uid === 'oxa-llc') && (
+                <div className="flex items-center gap-1.5">
+                  <h4
+                    className={`font-display font-semibold text-sm truncate ${
+                      isLight
+                        ? 'text-slate-900 group-hover:text-sky-600'
+                        : 'text-slate-100 group-hover:text-sky-400'
+                    }`}
+                  >
+                    <KonnectText text={partnerProfile.displayName} />
+                  </h4>
+                  {(partnerProfile.uid === 'orion-ai' || isOfficialChannelUid(partnerProfile.uid)) && (
                     <VerifiedBadge className="w-3.5 h-3.5" />
                   )}
-                </h4>
-                <p className="text-[10px] text-slate-400 font-medium truncate">
-                  {partnerProfile.isGroup ? (
-                    <span>Group Space • {currentGroupData?.participants?.length || 0} members</span>
-                  ) : (
-                    <span>{partnerProfile.status === 'online' && !partnerProfile.stealthMode ? 'Active now' : 'Away'} • {partnerProfile.bio || 'Available'}</span>
-                  )}
+                </div>
+                <p className={`text-[11px] truncate ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                  {partnerProfile.isGroup
+                    ? `${currentGroupData?.participants?.length || 0} members`
+                    : partnerProfile.status === 'online' && !partnerProfile.stealthMode
+                      ? partnerProfile.customStatus
+                        ? `Online · ${partnerProfile.customStatus}`
+                        : 'Online'
+                      : <KonnectText text={partnerProfile.customStatus || partnerProfile.bio || 'Offline'} />}
                 </p>
               </div>
-            </div>
+            </button>
           </div>
 
-          {/* Action button rails */}
           <div className="flex items-center gap-1 flex-shrink-0">
-            <button 
-              onClick={() => { setShowSearch(!showSearch); if (showSearch) setSearchText(''); }}
-              title="Search chat messages"
-              className={headerIconBtnClass(showSearch)}
+            <button
+              onClick={() => {
+                setShowSearch(!showSearch);
+                if (showSearch) setSearchText('');
+              }}
+              title="Search messages"
+              className={iconBtnCls(showSearch)}
             >
               <Search className="w-4 h-4" />
             </button>
 
-            <button 
-              onClick={() => { setShowMediaGrid(!showMediaGrid); setShowPartnerProfileDrawer(false); }}
-              title="View shared media & images"
-              className={headerIconBtnClass(showMediaGrid)}
+            <button
+              onClick={() => {
+                if (showMediaGrid && mediaDrawerTab === 'starred') {
+                  setShowMediaGrid(false);
+                } else {
+                  setMediaDrawerTab('starred');
+                  setShowMediaGrid(true);
+                  setShowPartnerProfileDrawer(false);
+                }
+              }}
+              title="Starred messages"
+              className={iconBtnCls(showMediaGrid && mediaDrawerTab === 'starred')}
             >
-              <Image className="w-4 h-4" />
+              <Star className="w-4 h-4" />
             </button>
 
-            {!partnerProfile.isGroup && (
+            <button
+              onClick={() => {
+                if (showMediaGrid && mediaDrawerTab === 'media') {
+                  setShowMediaGrid(false);
+                } else {
+                  setMediaDrawerTab('media');
+                  setShowMediaGrid(true);
+                  setShowPartnerProfileDrawer(false);
+                }
+              }}
+              title="Shared media"
+              className={`${iconBtnCls(showMediaGrid && mediaDrawerTab === 'media')} hidden sm:inline-flex`}
+            >
+              <ImageIcon className="w-4 h-4" />
+            </button>
+
+            {!partnerProfile.isGroup && !isBotUid(partnerProfile.uid) && (
               <>
-                <button 
+                <button
                   onClick={() => startCall('voice')}
-                  title="Start voice call"
-                  className={headerIconBtnClass(false)}
+                  title="Voice call"
+                  className={iconBtnCls(false)}
                 >
                   <Phone className="w-4 h-4" />
                 </button>
-                <button 
+                <button
                   onClick={() => startCall('video')}
-                  title="Start video call"
-                  className={headerIconBtnClass(false)}
+                  title="Video call"
+                  className={iconBtnCls(false)}
                 >
                   <Video className="w-4 h-4" />
                 </button>
               </>
             )}
 
-            <button 
-              onClick={() => { setShowPartnerProfileDrawer(!showPartnerProfileDrawer); setShowMediaGrid(false); }}
-              title="View Space Info"
-              className={headerIconBtnClass(showPartnerProfileDrawer)}
+            <button
+              onClick={() => {
+                setShowPartnerProfileDrawer(!showPartnerProfileDrawer);
+                setShowMediaGrid(false);
+              }}
+              title="Details"
+              className={iconBtnCls(showPartnerProfileDrawer)}
             >
               <MoreVertical className="w-4 h-4" />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* SEARCH BOX ATTACHMENT PORTAL */}
-        {showSearch && (
-          <motion.div 
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className={`p-3 border-b flex flex-col md:flex-row md:items-center gap-3 z-10 flex-shrink-0 ${
-              isLight 
-                ? 'bg-slate-50/95 border-slate-200/60 shadow-sm' 
-                : 'bg-[#0b0e14]/90 border-slate-900/80 shadow-inner'
+        {/* PINNED MESSAGE BANNER */}
+        {pinnedMessage && (
+          <div
+            className={`px-3 md:px-5 py-2 border-b flex items-center justify-between gap-3 z-10 flex-shrink-0 ${
+              isLight
+                ? 'bg-sky-50 border-sky-200 text-slate-800'
+                : 'bg-[#0A192F] border-sky-900/70 text-slate-100'
             }`}
           >
-            {/* Search Input Area */}
-            <div className="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <div className={`flex-1 flex items-center gap-2 px-3 py-1.5 rounded-xl border transition-all ${
-                isLight 
-                  ? 'bg-white border-slate-200/85 focus-within:border-blue-500' 
-                  : 'bg-[#07090d] border-slate-800/80 focus-within:border-indigo-500'
-              }`}>
-                <Search className="w-4 h-4 text-slate-500 flex-shrink-0" />
-                <input 
-                  type="text" 
-                  placeholder="Search secure message history..." 
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  className={`w-full bg-transparent border-0 outline-none text-xs font-sans ${
-                    isLight ? 'text-slate-800 placeholder-slate-400' : 'text-slate-100 placeholder-slate-600'
-                  }`}
-                  autoFocus
-                />
-                {searchText && (
-                  <button 
-                    onClick={() => setSearchText('')}
-                    className="p-0.5 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-full"
-                  >
-                    <X className="w-3 h-3 text-slate-500" />
-                  </button>
-                )}
+            <button
+              type="button"
+              onClick={() => {
+                document.getElementById(`msg-${pinnedMessage.id}`)?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'center',
+                });
+              }}
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <Pin className="w-3.5 h-3.5 text-sky-400 flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold text-sky-500 dark:text-sky-400 truncate">
+                  Pinned · <KonnectText text={pinnedMessage.senderName} />
+                </p>
+                <p className="text-xs truncate opacity-90">
+                  <KonnectText text={pinnedMessage.text} />
+                </p>
               </div>
-
-              {/* Mode Toggle Capsule */}
-              <div className={`p-1 rounded-xl flex items-center gap-1 border flex-shrink-0 self-start sm:self-auto ${
-                isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950/80 border-slate-900'
-              }`}>
-                <button
-                  type="button"
-                  onClick={() => setSearchMode('highlight')}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold tracking-tight uppercase transition-all ${
-                    searchMode === 'highlight'
-                      ? (isLight ? 'bg-white text-slate-800 shadow' : 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20')
-                      : 'text-slate-500 hover:text-slate-400'
-                  }`}
-                  title="Highlight and navigate through matches in context"
-                >
-                  Jump
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSearchMode('filter')}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold tracking-tight uppercase transition-all ${
-                    searchMode === 'filter'
-                      ? (isLight ? 'bg-white text-slate-800 shadow' : 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20')
-                      : 'text-slate-500 hover:text-slate-400'
-                  }`}
-                  title="Filter the chat to show only matching messages"
-                >
-                  Filter
-                </button>
-              </div>
-            </div>
-
-            {/* Navigation and Stats controls */}
-            <div className="flex items-center justify-between md:justify-end gap-3 flex-shrink-0">
-              {searchText && (
-                <div className={`font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-lg flex items-center gap-1.5 ${
-                  matchIds.length > 0 
-                    ? (isLight ? 'bg-blue-50 text-blue-600' : 'bg-indigo-500/10 text-indigo-400')
-                    : (isLight ? 'bg-rose-50 text-rose-600' : 'bg-rose-500/10 text-rose-400')
-                }`}>
-                  <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                  {matchIds.length > 0 ? (
-                    searchMode === 'highlight' ? (
-                      <span>{activeSearchIndex + 1} of {matchIds.length} matches</span>
-                    ) : (
-                      <span>{matchIds.length} matches</span>
-                    )
-                  ) : (
-                    <span>No matches</span>
-                  )}
-                </div>
-              )}
-
-              {searchMode === 'highlight' && matchIds.length > 0 && (
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={handlePrevSearchMatch}
-                    className={`p-1.5 rounded-lg transition-all border ${
-                      isLight 
-                        ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600 font-bold' 
-                        : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300 font-bold'
-                    }`}
-                    title="Previous match"
-                  >
-                    <ChevronUp className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={handleNextSearchMatch}
-                    className={`p-1.5 rounded-lg transition-all border ${
-                      isLight 
-                        ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600 font-bold' 
-                        : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300 font-bold'
-                    }`}
-                    title="Next match"
-                  >
-                    <ChevronDown className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              <button
-                onClick={() => { setShowSearch(false); setSearchText(''); }}
-                className={`p-1.5 rounded-lg border flex items-center justify-center transition-all ${
-                  isLight 
-                    ? 'hover:bg-slate-100 border-slate-200 text-slate-400 hover:text-slate-800' 
-                    : 'hover:bg-slate-900 border-slate-800 text-slate-500 hover:text-white'
-                }`}
-                title="Exit search"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </motion.div>
+            </button>
+            <button
+              type="button"
+              onClick={handleUnpinBanner}
+              title="Unpin message"
+              className="p-1 rounded-lg text-slate-400 hover:text-sky-400 cursor-pointer flex-shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
-        {/* MESSAGES LOG VIEW */}
-        <div 
+        {/* IN-THREAD SEARCH BAR */}
+        {showSearch && (
+          <div
+            className={`px-4 py-2.5 border-b flex flex-wrap items-center gap-2 z-10 flex-shrink-0 ${
+              isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-[#050C18] border-sky-900/70'
+            }`}
+          >
+            <div
+              className={`flex-1 min-w-[180px] flex items-center gap-2 px-3 py-1.5 rounded-xl border ${
+                isLight
+                  ? 'bg-white border-sky-200 focus-within:border-sky-400'
+                  : 'bg-black border-sky-900/70 focus-within:border-sky-400'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Search messages..."
+                className={`w-full bg-transparent text-xs outline-none ${
+                  isLight ? 'text-slate-900 placeholder-slate-400' : 'text-white placeholder-slate-500'
+                }`}
+                autoFocus
+              />
+              {searchText && (
+                <button onClick={() => setSearchText('')} className="text-slate-400 hover:text-sky-400">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div
+              className={`flex p-0.5 rounded-lg border text-[11px] font-medium ${
+                isLight ? 'bg-white border-sky-200' : 'bg-black border-sky-900/70'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setSearchMode('highlight')}
+                className={`px-2.5 py-1 rounded-md transition ${
+                  searchMode === 'highlight' ? 'bg-sky-400 text-slate-950 font-bold' : 'text-slate-500'
+                }`}
+              >
+                Jump
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchMode('filter')}
+                className={`px-2.5 py-1 rounded-md transition ${
+                  searchMode === 'filter' ? 'bg-sky-400 text-slate-950 font-bold' : 'text-slate-500'
+                }`}
+              >
+                Filter
+              </button>
+            </div>
+
+            {searchText && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-400 px-2">
+                {matchIds.length > 0
+                  ? searchMode === 'highlight'
+                    ? `${activeSearchIndex + 1}/${matchIds.length}`
+                    : `${matchIds.length} found`
+                  : '0 matches'}
+              </span>
+            )}
+
+            {searchMode === 'highlight' && matchIds.length > 0 && (
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={handlePrevSearchMatch}
+                  className={`p-1.5 rounded-lg border ${
+                    isLight ? 'bg-white border-sky-200 text-slate-600' : 'bg-black border-sky-900/70 text-slate-300'
+                  }`}
+                >
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={handleNextSearchMatch}
+                  className={`p-1.5 rounded-lg border ${
+                    isLight ? 'bg-white border-sky-200 text-slate-600' : 'bg-black border-sky-900/70 text-slate-300'
+                  }`}
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* MESSAGES AREA */}
+        <div
           ref={messagesContainerRef}
-          className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar relative"
-          style={getWallpaperStyle()}
+          className={`flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-3 custom-scrollbar relative ${canvasCls}`}
+          style={
+            myProfile.customBackground
+              ? {
+                  backgroundImage: `url(${myProfile.customBackground})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                }
+              : undefined
+          }
         >
           {messages
             .filter((m) => {
@@ -1900,380 +2411,520 @@ export default function ChatWindow({
             })
             .map((msg, index, arr) => {
               const isMe = msg.senderId === myProfile.uid;
-              
-              let msgDate = new Date();
-              if (msg.timestamp) {
-                msgDate = msg.timestamp.toDate ? msg.timestamp.toDate() : new Date(msg.timestamp);
-              }
-              
+              const msgDate = msg.timestamp
+                ? msg.timestamp.toDate
+                  ? msg.timestamp.toDate()
+                  : new Date(msg.timestamp)
+                : new Date();
               const prevMsg = index > 0 ? arr[index - 1] : null;
-              let prevMsgDate = null;
-              if (prevMsg && prevMsg.timestamp) {
-                prevMsgDate = prevMsg.timestamp.toDate ? prevMsg.timestamp.toDate() : new Date(prevMsg.timestamp);
-              }
-              
+              const prevMsgDate = prevMsg?.timestamp
+                ? prevMsg.timestamp.toDate
+                  ? prevMsg.timestamp.toDate()
+                  : new Date(prevMsg.timestamp)
+                : null;
               const showSeparator = !prevMsgDate || !isSameDay(msgDate, prevMsgDate);
-              const currentDayGroup = getDaySeparator(msgDate);
               const msgTime = msgDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-              
-              // Only display read tick double checks if recipient read receipt config allows
-              const showBlueTicks = msg.read && (partnerProfile.readReceipts !== false);
+              const showBlueTicks = msg.read && partnerProfile.readReceipts !== false;
+              const isFocusedMatch =
+                searchText && searchMode === 'highlight' && msg.id === matchIds[activeSearchIndex];
+              const isStarredByMe = !!msg.starredBy?.includes(myProfile.uid);
+              const isPinnedMsg = pinnedMessage?.id === msg.id;
 
-              const isFocusedMatch = searchText && searchMode === 'highlight' && msg.id === matchIds[activeSearchIndex];
-
-              const bubbleClass = isMe 
-                ? (isLight 
-                    ? `bg-blue-600 text-white rounded-tr-none shadow-md shadow-blue-600/10 ${isFocusedMatch ? 'ring-4 ring-amber-400 dark:ring-amber-500 scale-[1.02] shadow-2xl z-10 transition-all duration-300' : ''}` 
-                    : `bg-indigo-600 text-white rounded-tr-none shadow-md shadow-indigo-600/10 ${isFocusedMatch ? 'ring-4 ring-amber-500 dark:ring-amber-400 scale-[1.02] shadow-2xl z-10 transition-all duration-300' : ''}`)
-                : (isLight 
-                    ? `bg-white border border-slate-200/80 text-slate-800 rounded-tl-none ${isFocusedMatch ? 'ring-4 ring-blue-500 dark:ring-indigo-500 scale-[1.02] shadow-2xl z-10 transition-all duration-300' : ''}` 
-                    : `bg-[#0f131c] border border-slate-900 text-slate-100 rounded-tl-none ${isFocusedMatch ? 'ring-4 ring-indigo-500 dark:ring-indigo-400 scale-[1.02] shadow-2xl z-10 transition-all duration-300' : ''}`);
+              const bubbleClass = isMe
+                ? `bg-sky-400 text-slate-950 rounded-2xl rounded-br-sm shadow-sm ${
+                    isFocusedMatch ? 'ring-2 ring-amber-400' : ''
+                  }`
+                : isLight
+                  ? `bg-white border border-sky-200 text-slate-900 rounded-2xl rounded-bl-sm shadow-sm ${
+                      isFocusedMatch ? 'ring-2 ring-sky-400' : ''
+                    }`
+                  : `bg-[#050C18] border border-sky-900/70 text-slate-100 rounded-2xl rounded-bl-sm ${
+                      isFocusedMatch ? 'ring-2 ring-sky-400' : ''
+                    }`;
 
               return (
                 <React.Fragment key={msg.id}>
                   {showSeparator && (
-                    <div className="flex items-center justify-center my-6 select-none w-full col-span-full">
-                      <div className={`h-[1px] flex-1 max-w-[120px] ${isLight ? 'bg-slate-200' : 'bg-white/5'}`} />
-                      <span className={`mx-4 text-[10px] font-mono font-bold tracking-widest uppercase px-3.5 py-1 rounded-full ${
-                        isLight 
-                          ? 'bg-slate-100 text-slate-500 border border-slate-200/60 shadow-sm' 
-                          : 'bg-[#0c1017] text-slate-400 border border-slate-800/80 shadow'
-                      }`}>
-                        {currentDayGroup}
+                    <div className="flex items-center justify-center my-4 select-none">
+                      <span
+                        className={`text-[11px] font-medium px-3 py-1 rounded-full border ${
+                          isLight
+                            ? 'bg-white border-sky-200 text-sky-700'
+                            : 'bg-[#050C18] border-sky-900/70 text-sky-300'
+                        }`}
+                      >
+                        {getDaySeparator(msgDate)}
                       </span>
-                      <div className={`h-[1px] flex-1 max-w-[120px] ${isLight ? 'bg-slate-200' : 'bg-white/5'}`} />
                     </div>
                   )}
 
-                  <div id={`msg-${msg.id}`} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} group relative w-full`}>
-                    <div 
-                      className={`max-w-[70%] rounded-2xl px-4 py-2.5 relative ${bubbleClass}`}
-                      onTouchStart={(e) => handleTouchStart(msg.id, e)}
+                  <div id={`msg-${msg.id}`} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} group relative`}>
+                    <div
+                      className={`max-w-[78%] sm:max-w-[65%] px-3.5 py-2.5 relative ${bubbleClass}`}
+                      onTouchStart={() => handleTouchStart(msg.id)}
                       onTouchEnd={() => handleTouchEnd(msg.id)}
                       onTouchCancel={() => handleTouchEnd(msg.id)}
-                      onContextMenu={(e) => {
-                        if (window.innerWidth < 640) {
-                          e.preventDefault();
-                        }
-                      }}
                     >
-                      
-                      {/* Render Sender Name above text bubbles in Group chats */}
                       {!isMe && partnerProfile.isGroup && (
-                        <span className="text-[9px] text-indigo-400 font-mono mb-1 block">{msg.senderName || 'Anonymous'}</span>
+                        <span className="text-[11px] font-semibold text-sky-400 mb-1 block">
+                          <KonnectText text={msg.senderName || profilesMap[msg.senderId]?.displayName || 'Member'} />
+                        </span>
                       )}
 
-                      {/* Standard text message */}
-                      {msg.type === 'text' && renderMessageContent(msg.text, searchText)}
-
-                      {/* Sticker image fallback */}
-                      {msg.type === 'sticker' && (
-                        <div className="py-1">
-                          {renderMessageContent(msg.text || '✨ [Animated Sticker]', searchText)}
-                        </div>
-                      )}
-
-                      {/* Shared secure photo */}
-                      {msg.type === 'image' && (
-                        <div 
-                          onClick={() => setSelectedLightboxImage(msg.mediaUrl)}
-                          className="py-1 select-none pointer-events-auto rounded-lg overflow-hidden border border-slate-900 cursor-pointer hover:opacity-90 transition-all duration-200"
+                      {msg.replyTo && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            document.getElementById(`msg-${msg.replyTo?.id}`)?.scrollIntoView({
+                              behavior: 'smooth',
+                              block: 'center',
+                            });
+                          }}
+                          className={`w-full text-left mb-1.5 px-2.5 py-1.5 rounded-lg text-[11px] transition cursor-pointer ${
+                            isMe
+                              ? 'bg-slate-950/10 hover:bg-slate-950/15 text-slate-950'
+                              : isLight
+                                ? 'bg-[#F3FAFF] hover:bg-sky-100/70 text-slate-700'
+                                : 'bg-[#0A192F] hover:bg-sky-950/80 text-slate-300'
+                          }`}
                         >
-                          <SecureImage 
-                            src={msg.mediaUrl} 
-                            alt="shared secure snapshot" 
-                            draggable="false"
-                            referrerPolicy="no-referrer"
-                            className="max-w-xs max-h-48 object-cover rounded-lg no-screenshot-css" 
-                          />
-                          <div className="bg-slate-950/60 p-1.5 text-center text-[8px] text-slate-400 font-mono border-t border-slate-900 flex items-center justify-center gap-1">
-                            🛡️ Screenshot Blocked Snapshot • Zoom
+                          <p className="font-semibold truncate">
+                            <KonnectText text={msg.replyTo.senderName} onBlueBubble={isMe} />
+                          </p>
+                          <p className="opacity-80 truncate">
+                            <KonnectText text={msg.replyTo.text} onBlueBubble={isMe} />
+                          </p>
+                        </button>
+                      )}
+
+                      {msg.poll ? (
+                        <div className="min-w-[220px] sm:min-w-[260px] space-y-2.5 py-0.5">
+                          <div className="flex items-start gap-2">
+                            <BarChart3 className={`w-4 h-4 mt-0.5 flex-shrink-0 ${isMe ? 'text-slate-950' : 'text-sky-400'}`} />
+                            <p className="text-[13px] font-bold leading-snug">
+                              <KonnectText text={msg.poll.question} onBlueBubble={isMe} />
+                            </p>
                           </div>
+                          {(() => {
+                            const totalVotes = msg.poll.options.reduce(
+                              (sum, opt) => sum + (opt.votes?.length || 0),
+                              0
+                            );
+                            return (
+                              <div className="space-y-1.5">
+                                {msg.poll.options.map((opt) => {
+                                  const voteCount = opt.votes?.length || 0;
+                                  const pct = totalVotes > 0 ? Math.round((voteCount / totalVotes) * 100) : 0;
+                                  const votedByMe = opt.votes?.includes(myProfile.uid);
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => handleVotePoll(msg, opt.id)}
+                                      className={`relative w-full text-left px-3 py-2 rounded-xl border overflow-hidden transition cursor-pointer ${
+                                        isMe
+                                          ? votedByMe
+                                            ? 'border-slate-950/50 bg-slate-950/15'
+                                            : 'border-slate-950/20 bg-white/30 hover:bg-white/45'
+                                          : votedByMe
+                                            ? 'border-sky-400 bg-sky-400/15'
+                                            : isLight
+                                              ? 'border-sky-200 bg-[#F3FAFF] hover:bg-sky-50'
+                                              : 'border-sky-900/70 bg-black hover:bg-[#0A192F]'
+                                      }`}
+                                    >
+                                      <motion.div
+                                        initial={false}
+                                        animate={{ width: `${pct}%` }}
+                                        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                                        className={`absolute inset-y-0 left-0 pointer-events-none ${
+                                          isMe ? 'bg-slate-950/15' : 'bg-sky-400/20'
+                                        }`}
+                                      />
+                                      <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-medium">
+                                        <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                          {votedByMe && <Check className="w-3.5 h-3.5 flex-shrink-0" />}
+                                          <span className="truncate">
+                                            <KonnectText text={opt.text} onBlueBubble={isMe} />
+                                          </span>
+                                        </span>
+                                        <span className="text-[11px] font-mono tabular-nums flex-shrink-0">
+                                          {pct}%
+                                        </span>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                                <p className={`text-[10px] font-mono tabular-nums pt-0.5 ${isMe ? 'text-slate-900/75' : 'text-slate-400'}`}>
+                                  {totalVotes} {totalVotes === 1 ? 'vote' : 'votes'} · Tap option to vote
+                                </p>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      ) : (
+                        <>
+                          {msg.type === 'text' && renderMessageContent(msg.text, searchText, isMe)}
+                          {msg.type === 'sticker' && renderMessageContent(msg.text || 'Sticker', searchText, isMe)}
+                        </>
+                      )}
+
+                      {msg.type === 'image' && msg.mediaUrl && (
+                        <div
+                          onClick={() => setSelectedLightboxImage(msg.mediaUrl || null)}
+                          className="cursor-pointer rounded-xl overflow-hidden border border-black/10"
+                        >
+                          <SecureImage
+                            src={msg.mediaUrl}
+                            alt="Shared photo"
+                            className="max-w-xs max-h-60 object-cover rounded-xl"
+                          />
                         </div>
                       )}
 
-                      {/* Voice audio note */}
                       {msg.type === 'voice' && (
-                        <div className="py-1 min-w-[180px]">
-                          <div className="flex items-center gap-2">
-                            <button 
-                              onClick={() => playVoiceNote(msg.mediaUrl || '', msg.duration || 5)}
-                              className="p-1.5 bg-indigo-500 hover:bg-indigo-400 rounded-full text-white transition"
-                            >
-                              {activeVoiceNote === msg.mediaUrl && isPlayingVoice ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 pl-0.5" />}
-                            </button>
-                            
-                            <div className="flex-1">
-                              {/* Fake visual wave animation if active */}
-                              <div className="flex gap-0.5 items-center justify-center h-4">
-                                <span className={`w-0.5 bg-indigo-400 rounded transition-all ${isPlayingVoice && activeVoiceNote === msg.mediaUrl ? 'h-3 animate-pulse' : 'h-1'}`} />
-                                <span className={`w-0.5 bg-indigo-400 rounded transition-all ${isPlayingVoice && activeVoiceNote === msg.mediaUrl ? 'h-4 animate-pulse' : 'h-1'}`} style={{ animationDelay: '100ms' }} />
-                                <span className={`w-0.5 bg-indigo-400 rounded transition-all ${isPlayingVoice && activeVoiceNote === msg.mediaUrl ? 'h-2 animate-pulse' : 'h-1'}`} style={{ animationDelay: '200ms' }} />
-                                <span className={`w-0.5 bg-indigo-400 rounded transition-all ${isPlayingVoice && activeVoiceNote === msg.mediaUrl ? 'h-3 animate-pulse' : 'h-1'}`} style={{ animationDelay: '300ms' }} />
-                              </div>
-                              
-                              <div className="flex justify-between items-center mt-1 text-[8px] font-mono text-slate-400">
-                                <span>Voice • {msg.duration || 0}s</span>
-                                {activeVoiceNote === msg.mediaUrl && (
-                                  <button 
-                                    onClick={(e) => { e.stopPropagation(); setPlaybackSpeed(playbackSpeed === 1 ? 1.5 : playbackSpeed === 1.5 ? 2 : 1); }}
-                                    className="bg-black/30 px-1 rounded-md text-[7px]"
-                                  >
-                                    {playbackSpeed}x
-                                  </button>
-                                )}
-                              </div>
+                        <div className="flex items-center gap-3 min-w-[205px] py-0.5">
+                          <button
+                            onClick={() => playVoiceNote(msg.mediaUrl || '', msg.duration || 5)}
+                            className={`w-8 h-8 rounded-full flex items-center justify-center transition flex-shrink-0 ${
+                              isMe ? 'bg-slate-950/15 text-slate-950 hover:bg-slate-950/25' : 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+                            }`}
+                          >
+                            {activeVoiceNote === msg.mediaUrl && isPlayingVoice ? (
+                              <Pause className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 ml-0.5" />
+                            )}
+                          </button>
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <div className="flex items-end gap-[2px] h-4">
+                              {[35, 65, 90, 50, 80, 45, 95, 60, 40, 85, 55, 70, 45, 60].map((h, barIdx) => (
+                                <span
+                                  key={barIdx}
+                                  className={`w-[3px] rounded-full transition-all ${
+                                    activeVoiceNote === msg.mediaUrl && isPlayingVoice
+                                      ? 'bg-current opacity-95'
+                                      : 'bg-current opacity-45'
+                                  }`}
+                                  style={{ height: `${h}%` }}
+                                />
+                              ))}
+                            </div>
+                            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums opacity-85">
+                              <span>{msg.duration || 0}s</span>
+                              {activeVoiceNote === msg.mediaUrl && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPlaybackSpeed(playbackSpeed === 1 ? 1.5 : playbackSpeed === 1.5 ? 2 : 1);
+                                  }}
+                                  className="px-1.5 py-0.2 rounded bg-black/20 cursor-pointer"
+                                >
+                                  {playbackSpeed}x
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
                       )}
 
-                      {/* Call Log item */}
                       {msg.type === 'call_log' && (
-                        <div className="flex items-center gap-2 text-[10px] font-mono opacity-80 py-0.5">
-                          <span>{msg.text}</span>
+                        <div className="flex items-center gap-2 text-xs font-medium opacity-90">
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>
+                            <KonnectText text={msg.text} onBlueBubble={isMe} />
+                          </span>
                         </div>
                       )}
 
-                      {/* Game challenge item */}
-                      {msg.type === 'game_challenge' && (
-                        <div className="flex flex-col gap-2 py-1 min-w-[160px]">
-                          <div className="flex items-center gap-2">
-                            <Gamepad2 className="w-4 h-4 text-fuchsia-400 animate-bounce" />
-                            <span className="font-bold text-xs">Konnect Game Arena</span>
-                          </div>
-                          <p className="text-[10px] text-slate-300 font-mono">Challenged to: {msg.gameInfo?.gameName}</p>
-                          
-                          {msg.gameInfo?.status === 'pending' ? (
-                            !isMe ? (
-                              <button
-                                onClick={() => acceptGameChallenge(msg.id, msg.gameInfo?.gameId || 'tictactoe')}
-                                className="w-full mt-1 py-1.5 bg-fuchsia-600 hover:bg-fuchsia-500 text-[10px] font-bold text-white rounded-lg transition"
-                              >
-                                Accept & Play Match
-                              </button>
-                            ) : (
-                              <span className="text-[9px] text-slate-500 italic font-mono">Awaiting friend choice...</span>
-                            )
-                          ) : (
-                            <span className="text-[9px] text-emerald-400 font-mono flex items-center gap-1"><Check className="w-3 h-3" /> Challenge active / Played</span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Timestamp & Double check ticks */}
-                      <div className={`flex items-center justify-end gap-1 text-[8px] font-mono mt-1.5 ${isMe ? 'text-indigo-200/70' : 'text-slate-500/80'}`}>
+                      <div
+                        className={`flex items-center justify-end gap-1 text-[10px] font-mono tabular-nums mt-1 ${
+                          isMe ? 'text-slate-900/75' : 'text-slate-400'
+                        }`}
+                      >
+                        {isStarredByMe && <Star className="w-3 h-3 fill-amber-400 text-amber-500" />}
+                        {isPinnedMsg && <Pin className="w-3 h-3" />}
+                        {msg.edited && <span className="font-sans opacity-80">edited ·</span>}
                         <span>{msgTime}</span>
                         {isMe && (
-                          showBlueTicks ? (
-                            <CheckCheck className="w-3.5 h-3.5 text-cyan-400 inline-block" />
-                          ) : (
-                            <CheckCheck className="w-3.5 h-3.5 text-slate-400 inline-block" />
-                          )
+                          <CheckCheck
+                            className={`w-3.5 h-3.5 ${showBlueTicks ? 'text-sky-900' : 'opacity-50'}`}
+                          />
                         )}
                       </div>
 
-                      {/* Display reactions as floating bubbles beneath the message text */}
                       {msg.reactions && Object.keys(msg.reactions).length > 0 && (
-                        <div className={`flex flex-wrap gap-1 mt-1.5 select-none ${isMe ? 'justify-end' : 'justify-start'}`}>
-                          {(() => {
-                            // Aggregate reactions: emoji -> list of userIds
-                            const counts: Record<string, string[]> = {};
-                            Object.entries(msg.reactions).forEach(([uid, rEmoji]) => {
-                              const emojiStr = String(rEmoji);
-                              const uidStr = String(uid);
-                              if (!counts[emojiStr]) counts[emojiStr] = [];
-                              counts[emojiStr].push(uidStr);
-                            });
-
-                            return Object.entries(counts).map(([rEmoji, uids]) => {
-                              const reactedByMe = uids.includes(myProfile.uid);
-                              const reactorsNames = uids.map(uid => {
-                                const uidStr = String(uid);
-                                return profilesMap[uidStr]?.displayName || (uidStr === myProfile.uid ? 'You' : 'User');
-                              }).join(', ');
-                              return (
-                                <button
-                                  key={rEmoji}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleAddReaction(msg.id, rEmoji);
-                                  }}
-                                  title={`Reacted by: ${reactorsNames}`}
-                                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-medium border transition-all duration-200 active:scale-95 hover:scale-105 shadow-sm ${
-                                    reactedByMe
-                                      ? (isLight 
-                                          ? 'bg-indigo-50 border-indigo-200 text-indigo-700' 
-                                          : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300')
-                                      : (isLight 
-                                          ? 'bg-slate-50 border-slate-100 text-slate-600 hover:bg-slate-100' 
-                                          : 'bg-[#101520] border-slate-800/60 text-slate-400 hover:bg-[#141c2c]')
-                                  }`}
-                                >
-                                  <span>{rEmoji}</span>
-                                  {uids.length > 1 && (
-                                    <span className="font-mono text-[8.5px] font-bold opacity-80">{uids.length}</span>
-                                  )}
-                                </button>
-                              );
-                            });
-                          })()}
+                        <div className={`flex flex-wrap gap-1 mt-1.5 ${isMe ? 'justify-end' : 'justify-start'}`}>
+                          {Object.entries(
+                            Object.entries(msg.reactions).reduce((acc: Record<string, string[]>, [uid, emoji]) => {
+                              const e = String(emoji);
+                              if (!acc[e]) acc[e] = [];
+                              acc[e].push(uid);
+                              return acc;
+                            }, {})
+                          ).map(([rEmoji, uids]) => {
+                            const reactedByMe = uids.includes(myProfile.uid);
+                            return (
+                              <button
+                                key={rEmoji}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleAddReaction(msg.id, rEmoji);
+                                }}
+                                className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] border transition ${
+                                  reactedByMe
+                                    ? 'bg-sky-400/20 border-sky-400/50 text-sky-700 dark:text-sky-300'
+                                    : isLight
+                                      ? 'bg-[#F3FAFF] border-sky-200 text-slate-700'
+                                      : 'bg-black border-sky-900/70 text-slate-300'
+                                }`}
+                              >
+                                <span>{rEmoji}</span>
+                                {uids.length > 1 && <span className="font-mono text-[10px]">{uids.length}</span>}
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
 
-                    {/* REACTION BAR HOVER / LONG-PRESS BAR */}
-                    <div 
-                      onClick={(e) => e.stopPropagation()}
-                      className={`
-                        absolute -top-8 ${isMe ? 'right-0' : 'left-0'} 
-                        flex gap-1 bg-[#090d16] border border-slate-800 rounded-full p-1 shadow-[0_4px_12px_rgba(0,0,0,0.5)] 
-                        transition-all duration-200 z-30
-                        ${activeReactionPickerId === msg.id 
-                          ? 'opacity-100 scale-100 pointer-events-auto' 
-                          : 'opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto'}
-                      `}
-                    >
-                      {quickReactions.map((emoji) => (
+                    {!isOfficialChannelUid(partnerProfile.uid) && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={`absolute -top-7 ${isMe ? 'right-0' : 'left-0'} flex items-center gap-0.5 rounded-full p-1 border shadow-lg transition-all z-30 ${
+                          isLight ? 'bg-white border-sky-200' : 'bg-[#050C18] border-sky-900/70'
+                        } ${
+                          activeReactionPickerId === msg.id
+                            ? 'opacity-100 scale-100 pointer-events-auto'
+                            : 'opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 group-hover:pointer-events-auto'
+                        }`}
+                      >
+                        {!isBotUid(partnerProfile.uid) &&
+                          quickReactions.map((emoji) => (
+                            <button
+                              key={emoji}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAddReaction(msg.id, emoji);
+                                setActiveReactionPickerId(null);
+                              }}
+                              className="text-xs hover:scale-125 transition px-1 cursor-pointer"
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+
+                        {!isBotUid(partnerProfile.uid) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMessage(null);
+                              setReplyTarget({
+                                id: msg.id,
+                                senderName: isMe ? myProfile.displayName : msg.senderName || partnerProfile.displayName,
+                                text: msg.type === 'image' ? 'Photo' : msg.text,
+                                type: msg.type,
+                              });
+                              setActiveReactionPickerId(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-sky-400 transition cursor-pointer"
+                            title="Reply"
+                          >
+                            <Reply className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
                         <button
-                          key={emoji}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleAddReaction(msg.id, emoji);
+                          type="button"
+                          onClick={() => {
+                            handleToggleStarMessage(msg);
                             setActiveReactionPickerId(null);
                           }}
-                          className="text-xs hover:scale-125 transition-all active:scale-90 px-1 py-0.5 cursor-pointer duration-150"
+                          className={`p-1 transition cursor-pointer ${
+                            isStarredByMe ? 'text-amber-400' : 'text-slate-400 hover:text-amber-400'
+                          }`}
+                          title={isStarredByMe ? 'Unstar message' : 'Star message'}
                         >
-                          {emoji}
+                          <Star className={`w-3.5 h-3.5 ${isStarredByMe ? 'fill-amber-400' : ''}`} />
                         </button>
-                      ))}
-                    </div>
+
+                        {!isBotUid(partnerProfile.uid) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleTogglePinMessage(msg);
+                              setActiveReactionPickerId(null);
+                            }}
+                            className={`p-1 transition cursor-pointer ${
+                              isPinnedMsg ? 'text-sky-400' : 'text-slate-400 hover:text-sky-400'
+                            }`}
+                            title={isPinnedMsg ? 'Unpin message' : 'Pin message'}
+                          >
+                            {isPinnedMsg ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                          </button>
+                        )}
+
+                        {msg.type === 'text' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleCopyMessage(msg.id, msg.text);
+                              setActiveReactionPickerId(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-emerald-500 transition cursor-pointer"
+                            title="Copy text"
+                          >
+                            {copiedMsgId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        )}
+
+                        {isMe && msg.type === 'text' && !isBotUid(partnerProfile.uid) && !msg.poll && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplyTarget(null);
+                              setEditingMessage({ id: msg.id, text: msg.text });
+                              setInputText(msg.text);
+                              setActiveReactionPickerId(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-amber-500 transition cursor-pointer"
+                            title="Edit message"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        {isMe && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleDeleteMessage(msg);
+                              setActiveReactionPickerId(null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-rose-500 transition cursor-pointer"
+                            title="Delete message"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </React.Fragment>
               );
             })}
 
-          {/* Real-time typing indicators */}
-          {(() => {
-            const activeTypers = Object.entries(typingUsers)
-              .filter(([uid, isTyping]) => isTyping && uid !== myProfile.uid)
-              .map(([uid]) => profilesMap[uid]?.displayName || 'Someone');
-            
-            if (activeTypers.length === 0) return null;
-            
-            return (
-              <div className="flex items-center gap-2 p-2.5 bg-slate-900/60 border border-slate-800 rounded-xl w-fit ml-4 mb-4 animate-pulse">
-                <div className="flex gap-1 items-center">
-                  <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                  <span className="w-1.5 h-1.5 bg-indigo-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-                </div>
-                <span className="text-[10px] text-slate-400 font-mono">
-                  {activeTypers.join(', ')} {activeTypers.length === 1 ? 'is' : 'are'} typing...
-                </span>
+          {Object.entries(typingUsers)
+            .filter(([uid, typing]) => typing && uid !== myProfile.uid)
+            .map(([uid]) => profilesMap[uid]?.displayName || 'Someone')
+            .slice(0, 1)
+            .map((name) => (
+              <div
+                key={name}
+                className={`text-xs px-3 py-2 rounded-xl border w-fit ${
+                  isLight ? 'bg-white border-sky-200 text-slate-500' : 'bg-[#050C18] border-sky-900/70 text-slate-400'
+                }`}
+              >
+                <KonnectText text={`${name} is typing...`} />
               </div>
-            );
-          })()}
+            ))}
 
-          {/* Orion AI Typing indicator */}
           {orionTyping && (
-            <div className="flex flex-col items-start group relative animate-pulse ml-2 mb-2">
-              <div className={`max-w-[70%] rounded-2xl px-4 py-3 relative rounded-tl-none ${
-                isLight 
-                  ? 'bg-white border border-slate-200/80 text-slate-800' 
-                  : 'bg-[#0f131c] border border-slate-900 text-slate-100'
-              }`}>
-                <span className={`text-[10px] font-semibold block mb-1 ${isLight ? 'text-blue-600' : 'text-indigo-400'}`}>Neurox AI is typing</span>
-                <div className="flex items-center gap-1.5 py-1">
-                  <div className={`w-2 h-2 rounded-full animate-bounce ${isLight ? 'bg-blue-600' : 'bg-indigo-500'}`} style={{ animationDelay: '0ms' }} />
-                  <div className={`w-2 h-2 rounded-full animate-bounce ${isLight ? 'bg-blue-600' : 'bg-indigo-500'}`} style={{ animationDelay: '150ms' }} />
-                  <div className={`w-2 h-2 rounded-full animate-bounce ${isLight ? 'bg-blue-600' : 'bg-indigo-500'}`} style={{ animationDelay: '300ms' }} />
-                </div>
-              </div>
+            <div
+              className={`text-xs px-3.5 py-2 rounded-xl border w-fit ${
+                isLight ? 'bg-white border-sky-200 text-slate-600' : 'bg-[#050C18] border-sky-900/70 text-slate-300'
+              }`}
+            >
+              Neurox AI is thinking...
             </div>
           )}
 
           <div ref={messagesEndRef} />
         </div>
 
-        {/* EMOJI PORTAL IN-CHAT DRAWER WITH SEARCH */}
+        {/* EMOJI PICKER POPOVER */}
         {showEmojis && (
-          <div className="absolute bottom-16 left-4 right-4 bg-[#0a0d14]/95 border border-slate-900 rounded-2xl p-4 shadow-2xl z-30 animate-slideUp backdrop-blur-md flex flex-col max-h-80">
-            <div className="flex justify-between items-center mb-3 flex-shrink-0">
-              <h5 className="font-bold text-xs text-slate-300 uppercase tracking-widest font-mono">Emoji Library</h5>
-              <button 
-                onClick={() => { setShowEmojis(false); setEmojiSearch(''); }} 
-                className="p-1 text-slate-500 hover:text-white transition"
+          <div
+            className={`absolute bottom-20 left-4 right-4 max-w-md rounded-2xl p-4 border shadow-2xl z-30 flex flex-col max-h-72 ${surfaceCls}`}
+          >
+            <div className="flex justify-between items-center mb-2.5">
+              <span className="text-xs font-semibold">Emojis</span>
+              <button
+                onClick={() => {
+                  setShowEmojis(false);
+                  setEmojiSearch('');
+                }}
+                className="text-slate-400 hover:text-sky-400"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            
-            <div className="mb-3 flex-shrink-0">
-              <input 
-                type="text" 
-                placeholder="Search secure emojis..." 
-                value={emojiSearch}
-                onChange={(e) => setEmojiSearch(e.target.value)}
-                className="w-full px-3 py-1.5 bg-[#0e121a] border border-slate-900 rounded-xl text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono"
-              />
-            </div>
-
-            <div className="grid grid-cols-8 gap-2 overflow-y-auto custom-scrollbar p-1 max-h-48">
-              {EMOJI_LIST.filter(emoji => !emojiSearch || emoji.name.includes(emojiSearch.toLowerCase())).map((e, idx) => {
-                return (
-                  <button
-                    key={idx}
-                    onClick={() => { setInputText(prev => prev + e.emoji); setShowEmojis(false); setEmojiSearch(''); }}
-                    className="hover:scale-125 transition active:scale-90 p-1.5 flex items-center justify-center rounded-lg hover:bg-slate-900 cursor-pointer"
-                    title={e.name}
-                  >
-                    <img 
-                      src={getAnimatedEmojiUrl(e.emoji)} 
-                      alt={e.emoji} 
-                      className="w-6 h-6 object-contain"
-                      onError={(evt) => {
-                        // Fall back to text emoji if WebP fails to load
-                        (evt.target as HTMLElement).style.display = 'none';
-                        const parent = (evt.target as HTMLElement).parentElement;
-                        if (parent && !parent.querySelector('.emoji-text-fallback')) {
-                          const textSpan = document.createElement('span');
-                          textSpan.className = 'text-xl emoji-text-fallback';
-                          textSpan.innerText = e.emoji;
-                          parent.appendChild(textSpan);
-                        }
-                      }}
-                      referrerPolicy="no-referrer"
-                    />
-                  </button>
-                );
-              })}
+            <input
+              type="text"
+              placeholder="Search emojis..."
+              value={emojiSearch}
+              onChange={(e) => setEmojiSearch(e.target.value)}
+              className={`w-full px-3 py-1.5 mb-2.5 rounded-xl border text-xs outline-none ${
+                isLight ? 'bg-[#F3FAFF] border-sky-200 text-slate-900' : 'bg-black border-sky-900/70 text-white'
+              }`}
+            />
+            <div className="grid grid-cols-8 gap-1.5 overflow-y-auto custom-scrollbar">
+              {EMOJI_LIST.filter(
+                (emoji) => !emojiSearch || emoji.name.includes(emojiSearch.toLowerCase())
+              ).map((e, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    setInputText((prev) => prev + e.emoji);
+                    setShowEmojis(false);
+                    setEmojiSearch('');
+                  }}
+                  className="p-1.5 rounded-lg hover:bg-sky-400/15 text-lg flex items-center justify-center transition"
+                  title={e.name}
+                >
+                  {e.emoji}
+                </button>
+              ))}
             </div>
           </div>
         )}
 
-        <div className={`p-2.5 sm:p-4 border-t backdrop-blur-md flex flex-col gap-2 z-10 flex-shrink-0 ${isLight ? 'border-slate-100 bg-white/95' : 'border-slate-900 bg-[#0e121a]/60'}`}>
+        {/* ACTION ERROR BANNER */}
+        {actionError && (
+          <div className="px-4 py-2 bg-rose-500/10 border-t border-rose-500/20 text-rose-500 text-xs flex items-center justify-between">
+            <span>{actionError}</span>
+            <button onClick={() => setActionError('')}>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* MESSAGE COMPOSER */}
+        <div
+          className={`px-3 sm:px-4 py-3 border-t flex flex-col gap-2 z-10 flex-shrink-0 ${
+            isLight ? 'bg-white border-sky-200' : 'bg-[#050C18] border-sky-900/70'
+          }`}
+        >
           {partnerProfile.uid === 'orion-ai' && (
-            <div className="flex items-center justify-between gap-2 px-1 mb-1 pb-1.5 border-b border-dashed border-slate-800/20">
-              <div className="flex items-center gap-1.5">
-                <span className={`text-[10px] uppercase font-bold font-mono tracking-wider ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                  Secure Mode:
-                </span>
-                <div className="flex bg-black/40 p-0.5 rounded-lg border border-slate-900">
+            <div className="space-y-2 pb-1">
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className={`inline-flex p-0.5 rounded-lg border text-[11px] font-medium ${
+                    isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-black border-sky-900/70'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => {
                       setAiMode('AI');
                       localStorage.setItem(`konnect_ai_mode_${myProfile.uid}`, 'AI');
                     }}
-                    className={`px-2 py-0.5 text-[9px] font-bold rounded flex items-center gap-1 transition-all cursor-pointer ${
-                      aiMode === 'AI' 
-                        ? 'bg-blue-600 text-white shadow-sm font-extrabold' 
-                        : 'text-slate-500 hover:text-slate-300'
+                    className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                      aiMode === 'AI' ? 'bg-sky-400 text-slate-950 font-bold' : 'text-slate-500'
                     }`}
                   >
-                    <Sparkles className="w-2.5 h-2.5" />
-                    <span>AI MODE</span>
+                    <Sparkles className="w-3 h-3" /> Neurox AI
                   </button>
                   <button
                     type="button"
@@ -2281,511 +2932,861 @@ export default function ChatWindow({
                       setAiMode('WIKI');
                       localStorage.setItem(`konnect_ai_mode_${myProfile.uid}`, 'WIKI');
                     }}
-                    className={`px-2 py-0.5 text-[9px] font-bold rounded flex items-center gap-1 transition-all cursor-pointer ${
-                      aiMode === 'WIKI' 
-                        ? 'bg-emerald-600 text-white shadow-sm font-extrabold' 
-                        : 'text-slate-500 hover:text-slate-300'
+                    className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                      aiMode === 'WIKI' ? 'bg-emerald-600 text-white' : 'text-slate-500'
                     }`}
                   >
-                    <Search className="w-2.5 h-2.5" />
-                    <span>WIKI MODE</span>
+                    <Search className="w-3 h-3" /> Wikipedia
                   </button>
                 </div>
+                <span className="text-[11px] text-slate-400 truncate">Built-in Assistant</span>
               </div>
-              
-              <span className={`text-[9px] font-mono tracking-widest font-semibold uppercase px-2 py-0.5 rounded border ${
-                aiMode === 'WIKI' 
-                  ? 'bg-emerald-950/40 text-emerald-400 border-emerald-900/30' 
-                  : 'bg-blue-950/40 text-blue-400 border-blue-900/30'
-              }`}>
-                {aiMode === 'WIKI' ? 'Wikipedia Engine' : 'Neurox Intelligence'}
-              </span>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+                {[
+                  'Weather in London',
+                  'Define resilience',
+                  '15% of 240',
+                  'Draft a quick hello message',
+                  'What can Konnect do?',
+                ].map((quickPrompt) => (
+                  <button
+                    key={quickPrompt}
+                    type="button"
+                    onClick={() => handleSendMessage(undefined, quickPrompt)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
+                      isLight
+                        ? 'bg-[#F3FAFF] hover:bg-sky-50 border-sky-200 text-slate-700'
+                        : 'bg-black hover:bg-[#0A192F] border-sky-900/70 text-slate-300'
+                    }`}
+                  >
+                    <KonnectText text={quickPrompt} />
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
-          {partnerProfile.uid === 'oxa-llc' ? (
-            <div className={`p-3 rounded-xl border flex items-center justify-center gap-3 text-center w-full select-none ${
-              isLight 
-                ? 'bg-slate-50 border-slate-200 text-slate-500' 
-                : 'bg-slate-950/40 border-slate-900/85 text-slate-400 font-mono text-[11px] uppercase tracking-wider'
-            }`}>
-              <Ban className="w-4 h-4 text-rose-500 animate-pulse flex-shrink-0" />
-              <span>Direct messaging to Oxa LLC Support Line is disabled.</span>
+          {(replyTarget || editingMessage) && (
+            <div
+              className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-3 text-xs ${
+                isLight ? 'bg-[#F3FAFF] border-sky-200 text-slate-700' : 'bg-black border-sky-900/70 text-slate-200'
+              }`}
+            >
+              <div className="min-w-0">
+                <p className="font-semibold text-sky-400 flex items-center gap-1.5">
+                  {editingMessage ? (
+                    <>
+                      <Pencil className="w-3 h-3" /> Editing message
+                    </>
+                  ) : (
+                    <>
+                      <Reply className="w-3 h-3" /> Replying to <KonnectText text={replyTarget?.senderName || ''} />
+                    </>
+                  )}
+                </p>
+                <p className="text-[11px] opacity-80 truncate">
+                  <KonnectText text={editingMessage ? editingMessage.text : replyTarget?.text || ''} />
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReplyTarget(null);
+                  setEditingMessage(null);
+                  if (editingMessage) setInputText('');
+                }}
+                className="p-1 text-slate-400 hover:text-sky-400 cursor-pointer"
+                title="Cancel"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {isOfficialChannelUid(partnerProfile.uid) ? (
+            <div
+              className={`py-2.5 px-4 rounded-xl border text-center text-xs ${
+                isLight ? 'bg-[#F3FAFF] border-sky-200 text-slate-500' : 'bg-black border-sky-900/70 text-slate-400'
+              }`}
+            >
+              Official Oxa Studios broadcast channel (read-only).
             </div>
           ) : (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                {/* Main message form */}
-                <form onSubmit={handleSendMessage} className="flex-1 flex gap-2 items-center">
-                  {/* Input field with Smile icon embedded */}
-                  <div className="relative flex-1 flex items-center">
-                    <button 
-                      type="button"
-                      onClick={() => setShowEmojis(!showEmojis)}
-                      className={`absolute left-3.5 transition z-20 ${showEmojis ? 'text-blue-500 scale-110' : (isLight ? 'text-slate-400 hover:text-slate-700' : 'text-slate-500 hover:text-white')}`}
-                      title="Toggle Emojis"
-                    >
-                      <Smile className="w-5 h-5" />
-                    </button>
+            <form onSubmit={handleSendMessage} className="flex items-center gap-2">
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImageAttachment}
+                className="hidden"
+              />
 
-                    {isRecording ? (
-                      <div className={`w-full pl-11 pr-3 py-2.5 rounded-xl text-xs flex items-center justify-between font-mono border transition-all ${
-                        isLight 
-                          ? 'bg-rose-50 border-rose-200 text-rose-700' 
-                          : 'bg-rose-950/20 border-rose-900/60 text-rose-400'
-                      }`}>
-                        <div className="flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                          <span className="font-bold tracking-tight">E2EE Voice Capture: {recordDuration}s</span>
-                        </div>
-                        <button 
-                          type="button"
-                          onClick={() => stopRecording(true)}
-                          className="px-2 py-0.5 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-[10px] uppercase font-bold tracking-wider transition-all"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <input 
-                        type="text" 
-                        value={inputText}
-                        onChange={e => handleTypingText(e.target.value)}
-                        placeholder="Type your secure message..."
-                        className={`w-full pl-11 pr-3 py-2.5 rounded-xl text-xs transition-all font-sans border ${
-                          isLight 
-                            ? 'bg-slate-50 border-slate-200 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500' 
-                            : 'bg-[#0A0B0D] border-neutral-800 text-[#E4E6EB] placeholder-neutral-600 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500'
-                        }`}
-                      />
-                    )}
-                  </div>
-     
-                  {/* Voice recorder dynamic toggle button */}
-                  {inputText.trim().length === 0 ? (
+              {!isBotUid(partnerProfile.uid) && (
+                <>
+                  <button
+                    type="button"
+                    disabled={uploadingImage}
+                    onClick={() => imageInputRef.current?.click()}
+                    title="Send photo (or drag & paste)"
+                    className={`p-2.5 rounded-xl border transition cursor-pointer ${
+                      isLight
+                        ? 'bg-[#F3FAFF] border-sky-200 text-slate-500 hover:text-sky-700'
+                        : 'bg-black border-sky-900/70 text-slate-400 hover:text-sky-300'
+                    }`}
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPollModal(true)}
+                    title="Create live poll"
+                    className={`p-2.5 rounded-xl border transition cursor-pointer ${
+                      isLight
+                        ? 'bg-[#F3FAFF] border-sky-200 text-slate-500 hover:text-sky-700'
+                        : 'bg-black border-sky-900/70 text-slate-400 hover:text-sky-300'
+                    }`}
+                  >
+                    <BarChart3 className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+
+              <div className="relative flex-1 flex items-center min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setShowEmojis(!showEmojis)}
+                  className={`absolute left-3 transition z-10 cursor-pointer ${
+                    showEmojis ? 'text-sky-400' : 'text-slate-400 hover:text-sky-400'
+                  }`}
+                  title="Emojis"
+                >
+                  <Smile className="w-4 h-4" />
+                </button>
+
+                {isRecording ? (
+                  <div
+                    className={`w-full pl-10 pr-3 py-2.5 rounded-xl text-xs flex items-center justify-between font-mono border ${
+                      isLight
+                        ? 'bg-rose-50 border-rose-200 text-rose-700'
+                        : 'bg-rose-950/20 border-rose-900/50 text-rose-400'
+                    }`}
+                  >
+                    <span className="tabular-nums">Recording voice note: {recordDuration}s</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isRecording) {
-                          stopRecording(false);
-                        } else {
-                          startRecording();
-                        }
-                      }}
-                      className={`p-2.5 rounded-xl flex items-center justify-center transition-all ${
-                        isRecording 
-                          ? 'bg-rose-600 text-white animate-pulse' 
-                          : (isLight 
-                              ? 'bg-slate-50 border border-slate-200 text-slate-500 hover:text-blue-500' 
-                              : 'bg-[#0A0B0D] border border-neutral-800 text-slate-400 hover:text-blue-400')
-                      }`}
-                      title={isRecording ? "Tap to send voice note" : "Tap to record voice note"}
+                      onClick={() => stopRecording(true)}
+                      className="text-[11px] font-sans font-semibold underline cursor-pointer"
                     >
-                      <Mic className="w-4 h-4" />
+                      Cancel
                     </button>
-                  ) : (
-                    <button 
-                      type="submit"
-                      className="p-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl shadow-lg transition active:scale-[0.97]"
-                    >
-                      <Send className="w-4 h-4" />
-                    </button>
-                  )}
-                </form>
+                  </div>
+                ) : (
+                  <KonnectChatInput
+                    value={inputText}
+                    onChange={handleTypingText}
+                    onSubmit={() => handleSendMessage()}
+                    onPasteImage={!isBotUid(partnerProfile.uid) ? processAndSendImageFile : undefined}
+                    placeholder={
+                      isPartnerTyping ? `${partnerProfile.displayName} is typing...` : 'Write a message...'
+                    }
+                    placeholderClassName={isLight ? 'text-slate-400' : 'text-slate-500'}
+                    className={`w-full pl-10 pr-3 py-2.5 rounded-xl text-[13px] border outline-none transition ${
+                      isLight
+                        ? 'bg-[#F3FAFF] border-sky-200 text-slate-900 focus:border-sky-400'
+                        : 'bg-black border-sky-900/70 text-white focus:border-sky-400'
+                    }`}
+                  />
+                )}
               </div>
 
-              {/* Neurox AI Disclaimer */}
-              {partnerProfile.uid === 'orion-ai' && (
-                <div className={`text-[10px] text-center font-medium tracking-tight mt-0.5 ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Neurox AI can make mistakes. Verify important info.
-                </div>
+              {inputText.trim().length === 0 && !isBotUid(partnerProfile.uid) ? (
+                <button
+                  type="button"
+                  onClick={() => (isRecording ? stopRecording(false) : startRecording())}
+                  className={`p-2.5 rounded-xl border transition cursor-pointer ${
+                    isRecording
+                      ? 'bg-rose-600 border-rose-600 text-white'
+                      : isLight
+                        ? 'bg-[#F3FAFF] border-sky-200 text-slate-500 hover:text-sky-600'
+                        : 'bg-black border-sky-900/70 text-slate-400 hover:text-sky-400'
+                  }`}
+                  title={isRecording ? 'Send voice note' : 'Record voice note'}
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="p-2.5 bg-sky-400 hover:bg-sky-300 text-slate-950 rounded-xl transition active:scale-95 cursor-pointer"
+                  title={editingMessage ? 'Save edit' : 'Send'}
+                >
+                  {editingMessage ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                </button>
               )}
-            </div>
+            </form>
           )}
-
-          {/* Real-time typing indicator with ripple effect below the message input area */}
-          {isPartnerTyping && (
-            <div className="flex items-center gap-2 px-1.5 py-0.5 animate-fadeIn">
-              <div className="relative flex items-center justify-center w-5 h-5 flex-shrink-0">
-                <span className={`absolute inline-flex h-full w-full rounded-full animate-ping opacity-60 ${isLight ? 'bg-blue-400' : 'bg-indigo-400'}`} />
-                <span className={`absolute inline-flex h-3 w-3 rounded-full animate-pulse ${isLight ? 'bg-blue-500/50' : 'bg-indigo-500/50'}`} />
-                <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${isLight ? 'bg-blue-600' : 'bg-indigo-500'}`} />
-              </div>
-              <span className={`text-[10px] font-mono tracking-wider font-bold uppercase ${isLight ? 'text-slate-600' : 'text-slate-400'} flex items-center gap-1`}>
-                {partnerProfile.displayName} <span className="animate-pulse">is typing...</span>
-              </span>
-            </div>
-          )}
-
         </div>
 
-        {/* FULL CALL PANEL SIMULATION PORTAL OVERLAY */}
-        {callSession && (
-          <div 
-            id="call-portal-overlay"
-            className={isCallFullScreen 
-              ? "fixed inset-0 z-50 bg-black w-screen h-screen overflow-hidden flex flex-col select-none animate-fadeIn" 
-              : "absolute inset-0 z-50 bg-[#020408]/95 backdrop-blur-sm flex items-center justify-center p-4 md:p-6 select-none animate-fadeIn"
-            }
-          >
-            <div 
-              className={isCallFullScreen 
-                ? "w-full h-full relative flex flex-col" 
-                : "w-full bg-gradient-to-b from-[#090e17] to-[#04060b] shadow-2xl flex flex-col justify-between transition-all duration-300 max-w-5xl h-[85vh] md:h-[750px] border border-slate-800 rounded-3xl p-6"
+        {/* NATIVE KONNECT CALL UI (Guifi runs silently as the chromeless WebRTC backend) */}
+        <AnimatePresence>
+          {callSession && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className={
+                callSession.type === 'video' && isCallFullScreen
+                  ? 'fixed inset-0 z-50 bg-black w-screen h-screen overflow-hidden flex flex-col select-none'
+                  : 'absolute inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 select-none'
               }
             >
-              {/* STABLE CHILD 1: HEADER INFO */}
-              <div className={isCallFullScreen ? "absolute top-4 left-4 z-50 pointer-events-none animate-fadeIn" : "space-y-3 pt-2 text-center animate-fadeIn"}>
-                {isCallFullScreen ? (
-                  <div className="flex items-center gap-3 bg-[#090e17]/85 backdrop-blur border border-slate-800/80 p-2.5 px-3.5 rounded-2xl shadow-2xl">
-                    <div className="flex items-center gap-1.5 border-r border-slate-800/80 pr-2.5">
-                      <AppLogo className="w-5 h-5 animate-pulse" />
-                    </div>
-                    <div className="w-9 h-9 rounded-full border border-indigo-500/40 overflow-hidden">
-                      <SecureAvatar src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)} alt="Avatar" className="w-full h-full object-cover" />
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-bold text-white leading-tight">{partnerProfile.displayName}</h4>
-                      <div className="flex items-center gap-1 mt-0.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        <span className="text-[9px] text-emerald-400 font-mono font-semibold tracking-wider uppercase">
-                          {callSession.type === 'video' ? 'Video' : 'Voice'} Call • {Math.floor(callTimer / 60).toString().padStart(2, '0')}:{(callTimer % 60).toString().padStart(2, '0')}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: 10 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                className={
+                  callSession.type === 'voice'
+                    ? `w-full max-w-md rounded-3xl border p-7 sm:p-8 shadow-2xl flex flex-col items-center text-center gap-6 ${surfaceCls}`
+                    : isCallFullScreen
+                      ? 'w-full h-full relative flex flex-col bg-black'
+                      : 'w-full max-w-5xl h-[86vh] bg-[#050C18] border border-sky-900/70 rounded-3xl p-4 sm:p-5 shadow-2xl flex flex-col justify-between relative overflow-hidden'
+                }
+              >
+                {/* TOP HEADER */}
+                {callSession.type === 'voice' ? (
+                  <>
+                    <div className="w-full flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <AppLogo variant="wordmark" className="h-4 w-auto" />
+                        <span className="text-xs font-display font-semibold tracking-tight">
+                          Voice
                         </span>
                       </div>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {/* App Logo Displayed Elegantly in the call panel */}
-                    <div className="flex items-center justify-center gap-2 mb-2 select-none">
-                      <AppLogo className="w-7 h-7" />
-                      <span className="text-xs font-extrabold tracking-widest text-indigo-400 uppercase font-mono">KONNECT</span>
-                    </div>
-                    <div className="relative inline-block mx-auto">
-                      <div className="w-16 h-16 rounded-full border-2 border-indigo-500/40 p-1 animate-pulse">
-                        <SecureAvatar src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)} alt="Avatar" className="w-full h-full object-cover rounded-full" />
-                      </div>
-                      {callSession.type === 'video' && (
-                        <span className="absolute bottom-0 right-1 p-1 bg-indigo-500 text-white rounded-full text-[10px]">📹</span>
+                      {callSession.status === 'connected' && (
+                        <button
+                          type="button"
+                          onClick={() => setJitsiSessionKey((prev) => prev + 1)}
+                          className={`p-2 rounded-xl border transition cursor-pointer ${
+                            isLight
+                              ? 'border-sky-200 bg-sky-50 text-sky-600 hover:bg-sky-100'
+                              : 'border-sky-900/70 bg-[#0A192F] text-sky-400 hover:border-sky-400/50'
+                          }`}
+                          title="Reconnect audio"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
-                    <h3 className="font-extrabold text-base text-white">{partnerProfile.displayName}</h3>
-                    <p className="text-[10px] text-indigo-400 font-mono tracking-widest uppercase">
-                      {callSession.status === 'ringing' ? 'Incoming secure line...' : `Secure ${callSession.type} connected`}
-                    </p>
-                  </>
-                )}
-              </div>
 
-              {/* STABLE CHILD 2: CONTROLS OVERLAY (ABSOLUTE FLOATING ELEMENTS) */}
-              <div className="absolute top-4 right-4 z-50 flex items-center gap-2">
-                {isCallFullScreen ? (
-                  <button 
-                    onClick={() => setIsCallFullScreen(false)}
-                    className="px-3.5 py-2 bg-[#090e17]/85 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 text-white rounded-xl backdrop-blur flex items-center gap-1.5 text-xs font-bold shadow-2xl transition active:scale-95 cursor-pointer"
-                    title="Back to Chat Space"
-                  >
-                    <Minimize2 className="w-4 h-4 text-indigo-400" />
-                    <span>Back to Normal</span>
-                  </button>
+                    <div className="space-y-4">
+                      <div className="relative inline-flex items-center justify-center">
+                        <motion.div
+                          animate={
+                            callSession.status === 'connected'
+                              ? { scale: [1, 1.12, 1], opacity: [0.45, 0.15, 0.45] }
+                              : { scale: [1, 1.08, 1], opacity: [0.35, 0.1, 0.35] }
+                          }
+                          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                          className="absolute inset-0 rounded-full bg-sky-400/35 blur-md"
+                        />
+                        <SecureAvatar
+                          src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                          alt={partnerProfile.displayName}
+                          className="relative w-24 h-24 rounded-full object-cover mx-auto border-2 border-sky-400"
+                        />
+                      </div>
+
+                      <div>
+                        <h3 className="font-display text-xl font-bold">
+                          <KonnectText text={partnerProfile.displayName} />
+                        </h3>
+                        <p
+                          className={`text-xs mt-1 font-mono tabular-nums ${
+                            callSession.status === 'connected'
+                              ? 'text-sky-400 font-semibold'
+                              : isLight
+                                ? 'text-slate-500'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {callSession.status === 'ringing'
+                            ? callSession.callerId === myProfile.uid
+                              ? 'Calling...'
+                              : 'Incoming voice call...'
+                            : callEngineState === 'connecting'
+                              ? 'Connecting audio...'
+                              : callEngineState === 'reconnecting'
+                                ? 'Reconnecting audio...'
+                                : `Connected · ${formattedTimer}`}
+                        </p>
+                        {callEngineNotice && (
+                          <p className="text-[11px] text-amber-500 mt-2">{callEngineNotice}</p>
+                        )}
+                      </div>
+                    </div>
+                  </>
                 ) : (
-                  callSession.status === 'connected' && (
-                    <button 
-                      onClick={() => setIsCallFullScreen(true)}
-                      className="p-2 bg-slate-900/90 hover:bg-slate-800 text-white rounded-lg backdrop-blur border border-slate-700/50 flex items-center gap-1.5 text-xs font-semibold shadow-lg transition active:scale-95 cursor-pointer animate-fadeIn"
-                      title="Full Screen Calling"
-                    >
-                      <Maximize2 className="w-4 h-4 text-indigo-400" />
-                      <span>Full Screen</span>
-                    </button>
+                  <div
+                    className={
+                      isCallFullScreen
+                        ? 'absolute top-4 left-4 right-4 z-40 flex items-center justify-between pointer-events-none'
+                        : 'flex items-center justify-between gap-3 pb-3 flex-shrink-0 relative z-30'
+                    }
+                  >
+                    <div className="flex items-center gap-2.5 bg-[#050C18]/90 backdrop-blur-md border border-sky-900/70 px-3 py-1.5 rounded-xl pointer-events-auto">
+                      <AppLogo variant="mark" className="w-5 h-5" />
+                      <SecureAvatar
+                        src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                        alt={partnerProfile.displayName}
+                        className="w-7 h-7 rounded-full object-cover border border-sky-400/60"
+                      />
+                      <div className="text-left min-w-0">
+                        <p className="text-xs font-semibold text-white leading-tight truncate">
+                          <KonnectText text={partnerProfile.displayName} />
+                        </p>
+                        <p className="text-[10px] font-mono tabular-nums text-sky-400">
+                          {callSession.status === 'ringing'
+                            ? 'Ringing...'
+                            : callEngineState !== 'joined'
+                              ? 'Connecting...'
+                              : `Connected · ${formattedTimer}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 pointer-events-auto">
+                      {callSession.status === 'connected' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setJitsiSessionKey((prev) => prev + 1)}
+                            className="p-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-slate-300 transition cursor-pointer"
+                            title="Reconnect video"
+                          >
+                            <RefreshCw className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsCallFullScreen((prev) => !prev)}
+                            className="px-3 py-2 rounded-xl bg-[#050C18]/90 hover:bg-[#0A192F] border border-sky-900/70 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            {isCallFullScreen ? (
+                              <>
+                                <Minimize2 className="w-4 h-4" />
+                                <span className="hidden sm:inline">Exit Fullscreen</span>
+                              </>
+                            ) : (
+                              <>
+                                <Maximize2 className="w-4 h-4" />
+                                <span className="hidden sm:inline">Fullscreen</span>
+                              </>
+                            )}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* SILENT GUIFI MEDIA ENGINE CONTAINER (Offscreen during Voice, Clean Theater during Video) */}
+                {callSession.status === 'connected' ? (
+                  <div
+                    className={
+                      callSession.type === 'voice'
+                        ? 'fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none overflow-hidden'
+                        : 'relative flex-1 rounded-2xl overflow-hidden bg-black border border-sky-900/70 min-h-[300px]'
+                    }
+                  >
+                    {/* Live Chromeless Video Feed powered silently by Guifi */}
+                    <div id="jitsi-container" className="w-full h-full" />
+
+                    {/* Native Konnect Connecting Stage Veil (hides Guifi's own load/prejoin frames) */}
+                    {callSession.type === 'video' && callEngineState !== 'joined' && (
+                      <div className="absolute inset-0 z-20 bg-[#04070E] flex flex-col items-center justify-center gap-4 p-6 text-center">
+                        <div className="relative inline-flex items-center justify-center">
+                          <motion.div
+                            animate={{ scale: [1, 1.14, 1], opacity: [0.45, 0.15, 0.45] }}
+                            transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
+                            className="absolute inset-0 rounded-full bg-sky-400/35 blur-md"
+                          />
+                          <SecureAvatar
+                            src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                            alt={partnerProfile.displayName}
+                            className="relative w-20 h-20 rounded-full object-cover border-2 border-sky-400"
+                          />
+                        </div>
+                        <div>
+                          <h4 className="font-display font-bold text-base text-white">
+                            <KonnectText text={partnerProfile.displayName} />
+                          </h4>
+                          <p className="text-xs text-sky-400 mt-1">
+                            {callEngineState === 'reconnecting'
+                              ? 'Reconnecting encrypted video line...'
+                              : <KonnectText text="Establishing Konnect HD video..." />}
+                          </p>
+                          {callEngineNotice && (
+                            <p className="text-[11px] text-amber-400 mt-2 max-w-xs mx-auto">
+                              {callEngineNotice}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Subtle Konnect Status Chip when joined & waiting for partner or notice */}
+                    {callSession.type === 'video' && callEngineState === 'joined' && (callEngineNotice || !remoteParticipantJoined) && (
+                      <div className="absolute top-3 left-3 z-20 px-3 py-1.5 rounded-xl bg-black/80 backdrop-blur-md border border-sky-900/70 flex items-center gap-2 pointer-events-none">
+                        <AppLogo variant="mark" className="w-4 h-4" />
+                        <span className="text-[11px] font-medium text-slate-200">
+                          <KonnectText text={callEngineNotice || `Waiting for ${partnerProfile.displayName.split(' ')[0]}...`} />
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  callSession.type === 'video' && (
+                    <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center">
+                      <div className="relative inline-flex items-center justify-center">
+                        <motion.div
+                          animate={{ scale: [1, 1.14, 1], opacity: [0.45, 0.15, 0.45] }}
+                          transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
+                          className="absolute inset-0 rounded-full bg-sky-400/35 blur-md"
+                        />
+                        <SecureAvatar
+                          src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                          alt={partnerProfile.displayName}
+                          className="relative w-24 h-24 rounded-full object-cover border-2 border-sky-400"
+                        />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-display font-bold text-white">
+                          <KonnectText text={partnerProfile.displayName} />
+                        </h3>
+                        <p className="text-xs text-sky-400 mt-1">
+                          {callSession.callerId === myProfile.uid
+                            ? 'Calling video line...'
+                            : 'Incoming video call...'}
+                        </p>
+                      </div>
+                    </div>
                   )
                 )}
-              </div>
 
-              {/* STABLE CHILD 3: THE JITSI MEET CONTAINER - PRESERVING EXACT POSITION & UNMOUNT-FREE STATE! */}
-              {callSession.status === 'connected' && (
-                <div 
-                  key="stable-jitsi-wrapper"
-                  className={isCallFullScreen 
-                    ? "absolute inset-0 z-10 w-full h-full bg-black" 
-                    : "my-4 flex flex-col justify-center flex-1 min-h-[350px]"
-                  }
-                >
-                  <div className={isCallFullScreen ? "w-full h-full" : "w-full h-full min-h-[340px] bg-black rounded-2xl overflow-hidden border border-slate-800 relative flex flex-col"}>
-                    <div id="jitsi-container" className="w-full h-full flex-1" style={{ minHeight: isCallFullScreen ? '100%' : '340px' }} />
-                  </div>
-                </div>
-              )}
-
-              {/* STABLE CHILD 4: BOTTOM STATUS, SERVER SELECTOR & HANGUP ACTION */}
-              {isCallFullScreen ? (
-                <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-50">
-                  <button 
-                    onClick={endCall}
-                    className="px-6 py-3 bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white rounded-full shadow-2xl shadow-rose-900/60 active:scale-95 hover:scale-105 transition-all flex items-center gap-2 cursor-pointer border border-rose-500/30"
-                  >
-                    <PhoneOff className="w-4 h-4" />
-                    <span>Disconnect Call</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-end gap-4 pb-2">
-                  {callSession.status === 'connected' && (
-                    <div className="text-center w-full my-1">
-                      <p className="text-xl font-semibold font-mono text-emerald-400 tracking-widest animate-pulse">
-                        {Math.floor(callTimer / 60).toString().padStart(2, '0')}:{(callTimer % 60).toString().padStart(2, '0')}
-                      </p>
-                    </div>
-                  )}
-
-                  {callSession.status === 'ringing' && (
-                    <p className="text-[10px] text-slate-500 px-6 text-center">
-                      Direct connections are fully encrypted end-to-end to secure caller coordinates and metadata.
-                    </p>
-                  )}
-
-                  {/* Actions buttons */}
-                  <div className="flex justify-center gap-6">
+                {/* NATIVE KONNECT CALL CONTROLS */}
+                {callSession.type === 'voice' ? (
+                  <div className="w-full flex flex-col items-center gap-4">
                     {callSession.status === 'ringing' ? (
                       callSession.callerId === myProfile.uid ? (
-                        <button 
+                        <button
+                          type="button"
                           onClick={endCall}
-                          className="px-6 py-3 bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white rounded-full shadow-lg shadow-rose-600/20 active:scale-95 transition-all flex items-center gap-2"
+                          className="px-6 py-3 bg-rose-600 hover:bg-rose-500 text-white rounded-full text-sm font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shadow-lg shadow-rose-600/25"
                         >
                           <PhoneOff className="w-4 h-4" /> Cancel Call
                         </button>
                       ) : (
-                        <>
-                          <button 
+                        <div className="flex items-center gap-4">
+                          <button
+                            type="button"
                             onClick={endCall}
-                            className="px-6 py-3 bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white rounded-full shadow-lg shadow-rose-600/20 active:scale-95 transition-all flex items-center gap-2"
+                            className="px-5 py-3 bg-rose-600 hover:bg-rose-500 text-white rounded-full text-sm font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
                           >
                             <PhoneOff className="w-4 h-4" /> Decline
                           </button>
-                          <button 
+                          <button
+                            type="button"
                             onClick={acceptCall}
-                            className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white rounded-full shadow-lg shadow-emerald-600/20 active:scale-95 transition-all animate-bounce flex items-center gap-2"
+                            className="px-5 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-full text-sm font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shadow-lg shadow-emerald-600/25"
                           >
-                            <Phone className="w-4 h-4" /> Accept
+                            <Phone className="w-4 h-4" /> Answer
                           </button>
-                        </>
+                        </div>
                       )
                     ) : (
-                      <button 
+                      <div className="flex items-center justify-center gap-3">
+                        <button
+                          type="button"
+                          onClick={toggleCallMic}
+                          className={`p-3.5 rounded-full border transition cursor-pointer ${
+                            isMicMuted
+                              ? 'bg-rose-500/15 border-rose-500/40 text-rose-500'
+                              : isLight
+                                ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-50'
+                                : 'bg-[#0A192F] border-sky-900/70 text-slate-200 hover:border-sky-400/50'
+                          }`}
+                          title={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
+                        >
+                          {isMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={toggleCallSpeaker}
+                          className={`p-3.5 rounded-full border transition cursor-pointer ${
+                            isSpeakerMuted
+                              ? 'bg-amber-500/15 border-amber-500/40 text-amber-500'
+                              : isLight
+                                ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-50'
+                                : 'bg-[#0A192F] border-sky-900/70 text-slate-200 hover:border-sky-400/50'
+                          }`}
+                          title={isSpeakerMuted ? 'Unmute speaker' : 'Mute speaker'}
+                        >
+                          {isSpeakerMuted ? (
+                            <VolumeX className="w-5 h-5" />
+                          ) : (
+                            <Volume2 className="w-5 h-5" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={switchToVideoCall}
+                          className={`p-3.5 rounded-full border transition cursor-pointer ${
+                            isLight
+                              ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-50'
+                              : 'bg-[#0A192F] border-sky-900/70 text-slate-200 hover:border-sky-400/50'
+                          }`}
+                          title="Switch to video call"
+                        >
+                          <Video className="w-5 h-5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={endCall}
+                          className="p-3.5 px-5 bg-rose-600 hover:bg-rose-500 text-white rounded-full font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shadow-lg shadow-rose-600/25"
+                          title="End call"
+                        >
+                          <PhoneOff className="w-5 h-5" />
+                          <span className="text-xs">End</span>
+                        </button>
+                      </div>
+                    )}
+                    <p className={`text-[10px] font-medium ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Powered by & made in SPARK™ ENGINE By Oxa Studios
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    className={
+                      isCallFullScreen
+                        ? 'absolute bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2'
+                        : 'pt-3 flex flex-col items-center gap-2 flex-shrink-0 relative z-30'
+                    }
+                  >
+                    {callSession.status === 'ringing' && callSession.callerId !== myProfile.uid ? (
+                      <div className="flex items-center justify-center gap-4">
+                        <button
+                          type="button"
+                          onClick={endCall}
+                          className="px-6 py-3 bg-rose-600 hover:bg-rose-500 text-white rounded-full text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
+                        >
+                          <PhoneOff className="w-4 h-4" /> Decline
+                        </button>
+                        <button
+                          type="button"
+                          onClick={acceptCall}
+                          className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-full text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shadow-lg shadow-emerald-600/25"
+                        >
+                          <Video className="w-4 h-4" /> Accept Video
+                        </button>
+                      </div>
+                    ) : callSession.status === 'connected' ? (
+                      <div className="flex items-center justify-center gap-2 sm:gap-2.5 bg-[#050C18]/95 backdrop-blur-md border border-sky-900/70 px-3 py-2 sm:px-4 sm:py-2.5 rounded-full shadow-2xl">
+                        <button
+                          type="button"
+                          onClick={toggleCallMic}
+                          className={`p-2.5 sm:p-3 rounded-full border transition cursor-pointer ${
+                            isMicMuted
+                              ? 'bg-rose-600/20 border-rose-500/40 text-rose-400'
+                              : 'bg-[#0A192F] hover:bg-sky-950 border-sky-900/70 text-slate-200'
+                          }`}
+                          title={isMicMuted ? 'Unmute microphone' : 'Mute microphone'}
+                        >
+                          {isMicMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={toggleCallVideo}
+                          className={`p-2.5 sm:p-3 rounded-full border transition cursor-pointer ${
+                            isVideoMuted
+                              ? 'bg-rose-600/20 border-rose-500/40 text-rose-400'
+                              : 'bg-[#0A192F] hover:bg-sky-950 border-sky-900/70 text-slate-200'
+                          }`}
+                          title={isVideoMuted ? 'Turn camera on' : 'Turn camera off'}
+                        >
+                          {isVideoMuted ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={toggleCallScreenShare}
+                          className={`p-2.5 sm:p-3 rounded-full border transition cursor-pointer hidden sm:flex ${
+                            isScreenSharing
+                              ? 'bg-sky-400/25 border-sky-400/50 text-sky-300'
+                              : 'bg-[#0A192F] hover:bg-sky-950 border-sky-900/70 text-slate-200'
+                          }`}
+                          title="Share screen"
+                        >
+                          <MonitorUp className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={switchToVoiceCall}
+                          className="p-2.5 sm:p-3 rounded-full border bg-[#0A192F] hover:bg-sky-950 border-sky-900/70 text-slate-200 transition cursor-pointer"
+                          title="Switch to voice call"
+                        >
+                          <Phone className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={endCall}
+                          className="px-4 sm:px-5 py-2.5 sm:py-3 bg-rose-600 hover:bg-rose-500 text-white rounded-full text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shadow-lg shadow-rose-600/25"
+                        >
+                          <PhoneOff className="w-4 h-4" />
+                          <span>End</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
                         onClick={endCall}
-                        className="px-6 py-3 bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white rounded-full shadow-lg shadow-rose-600/20 active:scale-95 transition flex items-center gap-2"
+                        className="px-6 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-full text-xs font-semibold flex items-center gap-2 shadow-lg transition cursor-pointer whitespace-nowrap"
                       >
-                        <PhoneOff className="w-4 h-4" /> Disconnect Call
+                        <PhoneOff className="w-4 h-4" /> End Call
                       </button>
                     )}
+                    <p className="text-[10px] font-medium text-slate-400">
+                      Powered by & made in SPARK™ ENGINE By Oxa Studios
+                    </p>
                   </div>
-                </div>
-              )}
-
-            </div>
-          </div>
-        )}
-        
+                )}
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-      
-      {/* RIGHT DRAWER: PROFILE DETAILS OR GROUP SETTINGS */}
+
+      {/* RIGHT DRAWER: PROFILE / GROUP DETAILS */}
       {showPartnerProfileDrawer && (
-        <div className="w-72 border-l border-slate-900 bg-[#0e121a] flex flex-col h-full z-20 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative md:flex">
-          {/* Drawer Header */}
-          <div className="p-4 border-b border-slate-900 bg-[#121620] flex items-center justify-between">
-            <h4 className="font-bold text-xs text-slate-200 uppercase tracking-wider font-mono">
-              {partnerProfile.isGroup ? 'Group Space Info' : 'Profile Details'}
+        <aside
+          className={`w-full sm:w-80 border-l flex flex-col h-full z-20 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative ${surfaceCls}`}
+        >
+          <div
+            className={`px-4 py-3.5 border-b flex items-center justify-between ${
+              isLight ? 'border-sky-200' : 'border-sky-900/70'
+            }`}
+          >
+            <h4 className="font-display font-semibold text-xs uppercase tracking-wider">
+              {partnerProfile.isGroup ? 'Group Info' : 'Kontact Info'}
             </h4>
-            <button 
+            <button
               onClick={() => setShowPartnerProfileDrawer(false)}
-              className="p-1 hover:bg-slate-800 rounded-full text-slate-400 hover:text-white transition"
+              className="p-1 rounded-lg text-slate-400 hover:text-sky-400"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="flex-1 overflow-y-auto custom-scrollbar">
-            {/* Cover Banner */}
-            <div 
-              className="w-full h-24 bg-gradient-to-r from-indigo-900 to-slate-900 relative bg-cover bg-center"
-              style={{ backgroundImage: partnerProfile.bannerURL ? `url(${partnerProfile.bannerURL})` : undefined }}
+            <div
+              className="w-full h-24 bg-slate-800 bg-cover bg-center"
+              style={{
+                backgroundImage: `url(${
+                  partnerProfile.bannerURL || (isLight ? bannerStudioLight : bannerStudioDark)
+                })`,
+              }}
             />
-            
-            {/* Avatar & Info */}
-            <div className="flex flex-col items-center -mt-10 px-4 pb-6 border-b border-slate-900/60 relative z-10">
-              <div className="relative">
-                <SecureAvatar 
-                  src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)} 
-                  alt={partnerProfile.displayName} 
-                  className="w-20 h-20 rounded-full border-4 border-[#0e121a] object-cover bg-neutral-800 shadow-lg" 
-                />
-              </div>
-              
+
+            <div className="flex flex-col items-center -mt-10 px-4 pb-5 border-b border-inherit">
+              <SecureAvatar
+                src={getBotPhotoURL(partnerProfile.uid, partnerProfile.photoURL)}
+                alt={partnerProfile.displayName}
+                className={`w-20 h-20 rounded-full border-4 object-cover shadow-md ${
+                  isLight ? 'border-white' : 'border-[#050C18]'
+                }`}
+              />
+
               {!isEditingGroup ? (
                 <>
-                  <h3 className="font-bold text-base text-white mt-2 text-center line-clamp-1 flex items-center gap-1 justify-center">
-                    {partnerProfile.displayName}
-                    {(partnerProfile.uid === 'orion-ai' || partnerProfile.uid === 'oxa-llc') && (
+                  <h3 className="font-display font-bold text-base mt-2 text-center flex items-center gap-1.5">
+                    <KonnectText text={partnerProfile.displayName} />
+                    {(partnerProfile.uid === 'orion-ai' || isOfficialChannelUid(partnerProfile.uid)) && (
                       <VerifiedBadge className="w-4 h-4" />
                     )}
                   </h3>
-                  <p className={`text-[10px] font-mono ${isLight ? 'text-blue-500' : 'text-indigo-400'}`}>
-                    {partnerProfile.isGroup ? 'Secure Encrypted Group Space' : `@${partnerProfile.username}`}
+                  <p className="text-xs text-sky-400 font-medium">
+                    {partnerProfile.isGroup ? 'Group Conversation' : <>@<KonnectText text={partnerProfile.username} /></>}
                   </p>
+                  {!partnerProfile.isGroup && partnerProfile.customStatus && (
+                    <p className="text-[11px] text-slate-400 mt-1">{partnerProfile.customStatus}</p>
+                  )}
                 </>
               ) : (
                 <div className="w-full mt-3 space-y-3 text-left">
-                  <div>
-                    <label className="block text-[9px] uppercase font-bold tracking-wider text-slate-500 mb-1 font-mono">Group Name</label>
-                    <input 
-                      type="text"
-                      value={groupNameInput}
-                      onChange={(e) => setGroupNameInput(e.target.value)}
-                      placeholder="Enter Group Name..."
-                      className="w-full px-2 py-1 bg-slate-950 border border-slate-800 rounded text-xs text-white"
-                    />
+                  <input
+                    type="text"
+                    value={groupNameInput}
+                    onChange={(e) => setGroupNameInput(e.target.value)}
+                    placeholder="Group Name"
+                    className={`w-full px-3 py-1.5 rounded-lg border text-xs outline-none ${
+                      isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-black border-sky-900/70'
+                    }`}
+                  />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {GROUP_PICTURE_PRESETS.map((p) => (
+                      <button
+                        key={p.name}
+                        type="button"
+                        onClick={() => setGroupPhotoInput(p.url)}
+                        className={`aspect-square rounded-lg overflow-hidden border-2 ${
+                          groupPhotoInput === p.url ? 'border-sky-400' : 'border-transparent'
+                        }`}
+                      >
+                        <img src={p.url} alt={p.name} className="w-full h-full object-cover" />
+                      </button>
+                    ))}
                   </div>
-                  <div>
-                    <label className="block text-[9px] uppercase font-bold tracking-wider text-slate-500 mb-1.5 font-mono">Select Group Avatar Picture</label>
-                    <div className="grid grid-cols-4 gap-2">
-                      {GROUP_PICTURE_PRESETS.map((p) => {
-                        const isSelected = groupPhotoInput === p.url;
-                        return (
-                          <button
-                            key={p.name}
-                            type="button"
-                            onClick={() => setGroupPhotoInput(p.url)}
-                            className={`relative aspect-square rounded-xl overflow-hidden border-2 transition-all duration-200 ${
-                              isSelected 
-                                ? 'border-indigo-500 ring-2 ring-indigo-500/30 scale-95' 
-                                : 'border-slate-800 hover:border-slate-700 hover:scale-105'
-                            }`}
-                          >
-                            <img src={p.url} alt={p.name} className="w-full h-full object-cover select-none" referrerPolicy="no-referrer" />
-                            <div className="absolute inset-x-0 bottom-0 bg-black/60 py-0.5 text-[7px] text-center text-white truncate font-mono">
-                              {p.name}
-                            </div>
-                            {isSelected && (
-                              <div className="absolute top-1 right-1 bg-indigo-500 rounded-full p-0.5 z-10">
-                                <Check className="w-2.5 h-2.5 text-white" />
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-              
-              {/* Online/Offline status badge */}
-              {!partnerProfile.isGroup && (
-                <div className="mt-3 flex items-center gap-1.5 px-3 py-1 bg-slate-950/40 rounded-full border border-slate-900">
-                  <div className={`w-2 h-2 rounded-full ${partnerProfile.status === 'online' && !partnerProfile.stealthMode ? 'bg-emerald-500 animate-pulse' : 'bg-slate-600'}`} />
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider font-mono">
-                    {partnerProfile.status === 'online' && !partnerProfile.stealthMode ? 'Online' : 'Offline'}
-                  </span>
                 </div>
               )}
             </div>
 
-            {/* Bio / About */}
-            <div className="p-5 space-y-4">
+            <div className="p-4 space-y-4">
               <div>
-                <h5 className="text-[9px] uppercase font-bold tracking-widest text-slate-500 mb-1.5 font-mono">
-                  {partnerProfile.isGroup ? 'Group Description' : 'Biography'}
+                <h5 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  {partnerProfile.isGroup ? 'Description' : 'Bio'}
                 </h5>
                 {!isEditingGroup ? (
-                  <p className="text-xs text-slate-300 bg-slate-950/20 p-3 rounded-xl border border-slate-900/60 leading-relaxed font-sans">
-                    {partnerProfile.bio || "No description provided."}
+                  <p
+                    className={`text-xs p-3 rounded-xl border leading-relaxed ${
+                      isLight ? 'bg-[#F3FAFF] border-sky-200 text-slate-700' : 'bg-black border-sky-900/70 text-slate-300'
+                    }`}
+                  >
+                    <KonnectText text={partnerProfile.bio || 'No bio provided.'} />
                   </p>
                 ) : (
-                  <textarea 
+                  <textarea
                     value={groupDescInput}
                     onChange={(e) => setGroupDescInput(e.target.value)}
-                    placeholder="Group Description..."
-                    className="w-full h-16 p-2 bg-slate-950 border border-slate-800 rounded text-xs text-white resize-none"
+                    className={`w-full h-16 p-2 rounded-lg border text-xs resize-none outline-none ${
+                      isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-black border-sky-900/70'
+                    }`}
                   />
                 )}
               </div>
 
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMediaDrawerTab('media');
+                    setShowMediaGrid(true);
+                    setShowPartnerProfileDrawer(false);
+                  }}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    isLight
+                      ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-100/70'
+                      : 'bg-black border-sky-900/70 text-slate-200 hover:bg-[#0A192F]'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-sky-400" /> Media
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportChatTranscript}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    isLight
+                      ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-100/70'
+                      : 'bg-black border-sky-900/70 text-slate-200 hover:bg-[#0A192F]'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5 text-sky-400" /> Export (.txt)
+                </button>
+              </div>
+
               {partnerProfile.isGroup && currentGroupData && (
-                <div className="space-y-4 border-t border-slate-900/60 pt-4">
-                  
-                  {/* GROUP ADMIN RULES AND ACTIONS */}
+                <div className="space-y-4 pt-3 border-t border-inherit">
                   {(() => {
                     const isMeCreator = currentGroupData.createdBy === myProfile.uid;
-                    const isMeAdmin = currentGroupData.admins?.includes(myProfile.uid) || isMeCreator || currentGroupData.noAdminMode;
-                    
+                    const isMeAdmin =
+                      currentGroupData.admins?.includes(myProfile.uid) ||
+                      isMeCreator ||
+                      currentGroupData.noAdminMode;
                     return (
                       <>
-                        {/* Admin Action Bar */}
                         {isMeAdmin && (
-                          <div className="space-y-2 bg-slate-950/30 p-3 rounded-xl border border-slate-900/40">
-                            <h6 className="text-[9px] uppercase font-bold tracking-wider text-slate-400 font-mono flex items-center gap-1">
-                              <SettingsIcon className="w-3 h-3 text-indigo-400" /> Admin Command panel
-                            </h6>
-                            
+                          <div className="space-y-2">
                             {!isEditingGroup ? (
-                              <button 
+                              <button
                                 onClick={() => setIsEditingGroup(true)}
-                                className="w-full py-1.5 bg-slate-900 hover:bg-indigo-900/40 text-[10px] font-bold rounded-lg border border-slate-800 text-indigo-300 transition"
+                                className="w-full py-2 rounded-xl border border-sky-400/40 bg-sky-400/15 text-sky-500 dark:text-sky-300 text-xs font-semibold cursor-pointer"
                               >
-                                Edit Group Profile
+                                Edit Group Info
                               </button>
                             ) : (
                               <div className="flex gap-2">
-                                <button 
+                                <button
                                   onClick={() => setIsEditingGroup(false)}
-                                  className="flex-1 py-1 bg-slate-900 hover:bg-slate-800 text-[9px] font-bold rounded-lg border border-slate-800 text-slate-300 transition"
+                                  className="flex-1 py-1.5 rounded-lg border border-inherit text-xs"
                                 >
                                   Cancel
                                 </button>
-                                <button 
+                                <button
                                   onClick={handleUpdateGroupDetails}
-                                  className="flex-1 py-1 bg-indigo-600 hover:bg-indigo-500 text-[9px] font-bold rounded-lg text-white transition"
+                                  className="flex-1 py-1.5 rounded-lg bg-sky-400 text-slate-950 text-xs font-bold"
                                 >
-                                  Save Changes
+                                  Save
                                 </button>
                               </div>
                             )}
 
-                            {/* Creator only admin switch */}
                             {isMeCreator && (
-                              <div className="flex items-center justify-between pt-1.5 border-t border-slate-900/50">
-                                <span className="text-[9px] text-slate-400 font-mono">No-Admin Mode</span>
-                                <button 
+                              <div className="flex items-center justify-between text-xs pt-1">
+                                <span className="text-slate-400">Open Edit Mode</span>
+                                <button
                                   onClick={handleToggleNoAdminMode}
-                                  className={`px-2 py-0.5 rounded text-[8px] font-mono font-bold transition-all ${currentGroupData.noAdminMode ? 'bg-emerald-950 text-emerald-400 border border-emerald-900/40' : 'bg-slate-900 text-slate-500 border border-slate-800'}`}
+                                  className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                    currentGroupData.noAdminMode
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : 'bg-slate-500/15 text-slate-400'
+                                  }`}
                                 >
-                                  {currentGroupData.noAdminMode ? 'ENABLED (Free-Edit)' : 'DISABLED (Restricted)'}
+                                  {currentGroupData.noAdminMode ? 'On' : 'Off'}
                                 </button>
                               </div>
                             )}
-                          </div>
-                        )}
 
-                        {/* Add Member list */}
-                        {isMeAdmin && (
-                          <div className="space-y-2">
-                            <h6 className="text-[9px] uppercase font-bold tracking-wider text-slate-500 font-mono">Add Member to Group</h6>
-                            <div className="flex gap-1.5">
-                              <select 
+                            <div className="flex gap-1.5 pt-1">
+                              <select
                                 value={selectedNewMember}
                                 onChange={(e) => setSelectedNewMember(e.target.value)}
-                                className="flex-1 bg-slate-950 border border-slate-800 rounded px-2 py-1 text-[10px] text-white"
+                                className={`flex-1 rounded-lg border px-2 py-1.5 text-xs outline-none ${
+                                  isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-black border-sky-900/70'
+                                }`}
                               >
-                                <option value="">Select Friend...</option>
+                                <option value="">Add member...</option>
                                 {Object.values(profilesMap)
-                                  .filter(p => p.uid !== myProfile.uid && !currentGroupData.participants?.includes(p.uid))
-                                  .map(p => (
-                                    <option key={p.uid} value={p.uid}>{p.displayName} (@{p.username})</option>
+                                  .filter(
+                                    (p) =>
+                                      p.uid !== myProfile.uid &&
+                                      !currentGroupData.participants?.includes(p.uid)
+                                  )
+                                  .map((p) => (
+                                    <option key={p.uid} value={p.uid}>
+                                      {p.displayName} (@{p.username})
+                                    </option>
                                   ))}
                               </select>
-                              <button 
+                              <button
                                 onClick={() => handleAddGroupMember(selectedNewMember)}
                                 disabled={!selectedNewMember}
-                                className="p-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-900 disabled:text-slate-700 text-white rounded transition"
+                                className="p-2 bg-sky-400 disabled:opacity-40 text-slate-950 rounded-lg cursor-pointer"
                               >
                                 <UserPlus className="w-3.5 h-3.5" />
                               </button>
@@ -2793,227 +3794,430 @@ export default function ChatWindow({
                           </div>
                         )}
 
-                        {/* Members rendering roster */}
-                        <div className="space-y-2.5">
-                          <h6 className="text-[9px] uppercase font-bold tracking-wider text-slate-500 font-mono">Roster ({currentGroupData.participants?.length || 0} Members)</h6>
-                          <div className="space-y-1.5">
-                            {currentGroupData.participants?.map((pUid: string) => {
-                              const memberProf = profilesMap[pUid];
-                              if (!memberProf) return null;
-                              
-                              const isCreator = currentGroupData.createdBy === pUid;
-                              const isAdmin = currentGroupData.admins?.includes(pUid) || isCreator;
-                              const isMemberOnline = memberProf.status === 'online' && !memberProf.stealthMode;
-
-                              return (
-                                <div key={pUid} className="flex items-center justify-between p-1.5 bg-slate-950/20 rounded-lg border border-slate-900/60">
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <div className="relative">
-                                      <SecureAvatar src={memberProf.photoURL || ''} alt="member" className="w-7 h-7 rounded-full" />
-                                      <div className={`absolute bottom-0 right-0 w-2 h-2 rounded-full border border-[#0e121a] ${isMemberOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-700'}`} />
-                                    </div>
-                                    <div className="min-w-0">
-                                      <span className="text-[10px] font-medium text-slate-200 block truncate leading-tight">{memberProf.displayName}</span>
-                                      <span className="text-[8px] text-slate-500 font-mono block truncate">@{memberProf.username}</span>
-                                    </div>
-                                  </div>
-
-                                  {/* Member Flags / Actions */}
-                                  <div className="flex items-center gap-1">
-                                    {isCreator && (
-                                      <span className="p-1 bg-yellow-950 border border-yellow-900/40 rounded text-[7px] text-yellow-500" title="Creator of this Group Space">
-                                        <Crown className="w-2.5 h-2.5" />
-                                      </span>
-                                    )}
-                                    {!isCreator && isAdmin && (
-                                      <span className="p-1 bg-blue-950 border border-blue-900/40 rounded text-[7px] text-blue-400 font-mono uppercase font-bold">
-                                        Admin
-                                      </span>
-                                    )}
-
-                                    {/* Admin Action Menu for other members */}
-                                    {isMeAdmin && pUid !== myProfile.uid && !isCreator && (
-                                      <div className="flex gap-0.5 ml-1">
-                                        <button 
-                                          onClick={() => handleToggleAdmin(pUid, currentGroupData.admins?.includes(pUid))}
-                                          title={currentGroupData.admins?.includes(pUid) ? "Revoke Admin Status" : "Grant Admin Status"}
-                                          className="p-1 hover:bg-slate-800 text-slate-400 hover:text-indigo-400 rounded transition"
-                                        >
-                                          <SettingsIcon className="w-3 h-3" />
-                                        </button>
-                                        <button 
-                                          onClick={() => handleRemoveGroupMember(pUid)}
-                                          title="Remove Member from Group"
-                                          className="p-1 hover:bg-slate-800 text-slate-400 hover:text-rose-500 rounded transition"
-                                        >
-                                          <UserMinus className="w-3.5 h-3.5" />
-                                        </button>
-                                      </div>
-                                    )}
+                        <div className="space-y-1.5">
+                          <h6 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                            Members ({currentGroupData.participants?.length || 0})
+                          </h6>
+                          {currentGroupData.participants?.map((pUid: string) => {
+                            const memberProf = profilesMap[pUid];
+                            if (!memberProf) return null;
+                            const isCreator = currentGroupData.createdBy === pUid;
+                            const isAdmin = currentGroupData.admins?.includes(pUid) || isCreator;
+                            return (
+                              <div
+                                key={pUid}
+                                className={`flex items-center justify-between p-2 rounded-xl border ${
+                                  isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-black border-sky-900/70'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <SecureAvatar
+                                    src={memberProf.photoURL || avatarPresetOne}
+                                    alt={memberProf.displayName}
+                                    className="w-7 h-7 rounded-full object-cover"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-medium truncate">
+                                      <KonnectText text={memberProf.displayName} />
+                                    </p>
+                                    <p className="text-[10px] text-slate-400 truncate">
+                                      @<KonnectText text={memberProf.username} />
+                                    </p>
                                   </div>
                                 </div>
-                              );
-                            })}
-                          </div>
+                                <div className="flex items-center gap-1">
+                                  {isCreator && <Crown className="w-3.5 h-3.5 text-amber-500" />}
+                                  {!isCreator && isAdmin && (
+                                    <span className="text-[10px] text-sky-400 font-semibold">Admin</span>
+                                  )}
+                                  {isMeAdmin && pUid !== myProfile.uid && !isCreator && (
+                                    <>
+                                      <button
+                                        onClick={() =>
+                                          handleToggleAdmin(pUid, currentGroupData.admins?.includes(pUid))
+                                        }
+                                        className="p-1 text-slate-400 hover:text-sky-400"
+                                        title="Toggle admin"
+                                      >
+                                        <SettingsIcon className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        onClick={() => handleRemoveGroupMember(pUid)}
+                                        className="p-1 text-slate-400 hover:text-rose-500"
+                                        title="Remove member"
+                                      >
+                                        <UserMinus className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </>
                     );
                   })()}
 
-                  {/* Leave Group Button */}
-                  <div className="pt-2">
-                    <button 
-                      onClick={handleLeaveGroup}
-                      className="w-full py-2 bg-rose-950/20 hover:bg-rose-950/40 hover:text-rose-400 border border-rose-900/40 rounded-xl text-xs font-semibold text-rose-300 transition-all active:scale-95 flex items-center justify-center gap-2"
-                    >
-                      <X className="w-4 h-4" /> Leave Group Space
-                    </button>
-                  </div>
+                  <button
+                    onClick={handleLeaveGroup}
+                    className="w-full py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-500 text-xs font-semibold transition"
+                  >
+                    Leave Group
+                  </button>
                 </div>
               )}
 
-              {/* Relationship Actions for 1-on-1 direct channels */}
-              {!partnerProfile.isGroup && (
-                <div className="pt-4 border-t border-slate-900 space-y-2">
-                  <button 
-                    onClick={handleClearHistory}
-                    className="w-full py-2 bg-slate-900 hover:bg-indigo-950/20 hover:text-indigo-400 hover:border-indigo-900/40 border border-slate-800 rounded-xl text-xs font-semibold text-slate-300 transition-all active:scale-95 flex items-center justify-center gap-2"
+              {!partnerProfile.isGroup && !isBotUid(partnerProfile.uid) && (
+                <div className="pt-3 border-t border-inherit space-y-2">
+                  <button
+                    onClick={requestClearHistory}
+                    className={`w-full py-2 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer ${
+                      isLight
+                        ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-sky-50'
+                        : 'bg-black border-sky-900/70 text-slate-300 hover:bg-[#0A192F]'
+                    }`}
                   >
-                    <RefreshCw className="w-4 h-4" /> Clear Chat History
+                    <Trash2 className="w-3.5 h-3.5" /> Clear History
                   </button>
-                  <button 
-                    onClick={handleRemoveFriend}
-                    className="w-full py-2 bg-slate-900 hover:bg-rose-950/20 hover:text-rose-400 hover:border-rose-900/40 border border-slate-800 rounded-xl text-xs font-semibold text-slate-300 transition-all active:scale-95 flex items-center justify-center gap-2"
+                  <button
+                    onClick={requestRemoveFriend}
+                    className={`w-full py-2 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer ${
+                      isLight
+                        ? 'bg-[#F3FAFF] border-sky-200 text-rose-600 hover:bg-rose-50'
+                        : 'bg-black border-sky-900/70 text-rose-400 hover:bg-rose-950/20'
+                    }`}
                   >
-                    <X className="w-4 h-4" /> Remove Friend
+                    <X className="w-3.5 h-3.5" /> Remove Konnection
                   </button>
-                  <button 
+                  <button
                     onClick={handleBlockAction}
-                    className={`w-full py-2 border rounded-xl text-xs font-semibold transition-all active:scale-95 flex items-center justify-center gap-2 ${myProfile.blockedUsers?.includes(partnerProfile.uid) ? 'bg-indigo-950/40 text-indigo-400 border-indigo-900/40' : 'bg-slate-900 hover:bg-rose-950/20 hover:text-rose-400 hover:border-rose-900/40 border-slate-800 text-slate-300'}`}
+                    className={`w-full py-2 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer ${
+                      myProfile.blockedUsers?.includes(partnerProfile.uid)
+                        ? 'bg-sky-400/15 border-sky-400/40 text-sky-400'
+                        : isLight
+                          ? 'bg-[#F3FAFF] border-sky-200 text-slate-700 hover:bg-rose-50 hover:text-rose-600'
+                          : 'bg-black border-sky-900/70 text-slate-300 hover:text-rose-400'
+                    }`}
                   >
-                    <Ban className="w-4 h-4" /> {myProfile.blockedUsers?.includes(partnerProfile.uid) ? 'Unblock Friend' : 'Block Friend'}
+                    <Ban className="w-3.5 h-3.5" />
+                    {myProfile.blockedUsers?.includes(partnerProfile.uid) ? 'Unblock User' : 'Block User'}
                   </button>
                 </div>
               )}
-
-
-
             </div>
           </div>
-        </div>
+        </aside>
       )}
 
-      {/* RIGHT DRAWER: SHARED MEDIA & IMAGES */}
+      {/* RIGHT DRAWER: SHARED MEDIA & STARRED MESSAGES */}
       {showMediaGrid && (
-        <div className={`w-72 border-l flex flex-col h-full z-20 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative md:flex ${
-          isLight 
-            ? 'border-slate-200 bg-white text-slate-800' 
-            : 'border-slate-900 bg-[#0e121a] text-slate-100'
-        }`}>
-          {/* Drawer Header */}
-          <div className={`p-4 border-b flex items-center justify-between ${
-            isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-900 bg-[#121620]'
-          }`}>
-            <h4 className={`font-bold text-xs uppercase tracking-wider font-mono ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
-              📷 Shared Media
-            </h4>
-            <button 
-              onClick={() => setShowMediaGrid(false)}
-              className={`p-1 rounded-full transition ${
-                isLight ? 'hover:bg-slate-200 text-slate-500 hover:text-slate-800' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+        <aside
+          className={`w-full sm:w-80 border-l flex flex-col h-full z-20 flex-shrink-0 absolute right-0 top-0 bottom-0 shadow-2xl md:relative ${surfaceCls}`}
+        >
+          <div
+            className={`px-4 py-3 border-b flex items-center justify-between gap-2 ${
+              isLight ? 'border-sky-200' : 'border-sky-900/70'
+            }`}
+          >
+            <div
+              className={`grid grid-cols-2 p-0.5 rounded-lg border text-xs font-semibold flex-1 ${
+                isLight ? 'bg-[#F3FAFF] border-sky-200' : 'bg-black border-sky-900/70'
               }`}
+            >
+              <button
+                type="button"
+                onClick={() => setMediaDrawerTab('media')}
+                className={`py-1 rounded-md transition cursor-pointer ${
+                  mediaDrawerTab === 'media'
+                    ? 'bg-sky-400 text-slate-950 font-bold'
+                    : 'text-slate-500'
+                }`}
+              >
+                Media
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaDrawerTab('starred')}
+                className={`py-1 rounded-md transition cursor-pointer ${
+                  mediaDrawerTab === 'starred'
+                    ? 'bg-sky-400 text-slate-950 font-bold'
+                    : 'text-slate-500'
+                }`}
+              >
+                Starred
+              </button>
+            </div>
+            <button
+              onClick={() => setShowMediaGrid(false)}
+              className="p-1 rounded-lg text-slate-400 hover:text-sky-400 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           <div className="flex-1 overflow-y-auto custom-scrollbar p-4">
-            {(() => {
-              // Filter messages for images/media files
-              const mediaMessages = messages.filter(
-                (msg) => msg.type === 'image' || (msg.mediaUrl && !msg.text.includes('Established friendship'))
-              );
-
-              if (mediaMessages.length === 0) {
+            {mediaDrawerTab === 'media' ? (
+              (() => {
+                const mediaMessages = messages.filter((msg) => msg.type === 'image' && msg.mediaUrl);
+                if (mediaMessages.length === 0) {
+                  return (
+                    <div className="flex flex-col items-center justify-center h-48 text-center px-4 text-slate-400">
+                      <ImageIcon className="w-7 h-7 mb-2 opacity-60" />
+                      <span className="text-xs">No photos shared in this conversation yet.</span>
+                    </div>
+                  );
+                }
                 return (
-                  <div className="flex flex-col items-center justify-center h-48 text-center px-4">
-                    <Image className="w-8 h-8 text-slate-500 mb-2.5 animate-pulse" />
-                    <span className="text-xs text-slate-400 font-sans">No shared images or media found in this thread.</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {mediaMessages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        onClick={() => setSelectedLightboxImage(msg.mediaUrl || null)}
+                        className="aspect-square rounded-xl overflow-hidden cursor-pointer border border-inherit group relative"
+                      >
+                        <img src={msg.mediaUrl} alt="Shared media" className="w-full h-full object-cover" />
+                      </div>
+                    ))}
                   </div>
                 );
-              }
-
-              return (
-                <div className="grid grid-cols-2 gap-2">
-                  {mediaMessages.map((msg) => {
-                    const imgUrl = msg.mediaUrl || msg.text;
-                    return (
-                      <div 
-                        key={msg.id}
-                        onClick={() => setSelectedLightboxImage(imgUrl)}
-                        className={`aspect-square rounded-xl overflow-hidden cursor-pointer border relative group transition-all duration-300 hover:scale-[1.03] ${
-                          isLight ? 'border-slate-200 bg-slate-100' : 'border-slate-800 bg-[#070a0f]'
-                        }`}
-                      >
-                        <img 
-                          src={imgUrl} 
-                          alt="Media" 
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition duration-200 flex items-center justify-center">
-                          <Maximize2 className="w-4 h-4 text-white" />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })()}
+              })()
+            ) : (
+              (() => {
+                const starredMessages = messages.filter((msg) => msg.starredBy?.includes(myProfile.uid));
+                if (starredMessages.length === 0) {
+                  return (
+                    <div className="flex flex-col items-center justify-center h-48 text-center px-4 text-slate-400">
+                      <Star className="w-7 h-7 mb-2 opacity-60" />
+                      <span className="text-xs">Star important messages to keep them handy here.</span>
+                    </div>
+                  );
+                }
+                return (
+                  <div className="space-y-2.5">
+                    {starredMessages.map((msg) => {
+                      const sender =
+                        msg.senderId === myProfile.uid
+                          ? myProfile.displayName
+                          : msg.senderName || partnerProfile.displayName;
+                      return (
+                        <button
+                          key={msg.id}
+                          type="button"
+                          onClick={() => {
+                            setShowMediaGrid(false);
+                            document.getElementById(`msg-${msg.id}`)?.scrollIntoView({
+                              behavior: 'smooth',
+                              block: 'center',
+                            });
+                          }}
+                          className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
+                            isLight
+                              ? 'bg-[#F3FAFF] hover:bg-sky-100/70 border-sky-200'
+                              : 'bg-black hover:bg-[#0A192F] border-sky-900/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="text-[11px] font-semibold text-sky-400 truncate">
+                              <KonnectText text={sender} />
+                            </span>
+                            <Star className="w-3 h-3 fill-amber-400 text-amber-400 flex-shrink-0" />
+                          </div>
+                          <p className="text-xs line-clamp-2 opacity-90">
+                            <KonnectText
+                              text={
+                                msg.type === 'image'
+                                  ? 'Shared photo'
+                                  : msg.type === 'voice'
+                                    ? `Voice Note (${msg.duration || 0}s)`
+                                    : msg.text
+                              }
+                            />
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()
+            )}
           </div>
-        </div>
+        </aside>
       )}
 
-      {/* ZOOM LIGHTBOX MODAL */}
+      {/* LIVE POLL CREATOR MODAL */}
+      <AnimatePresence>
+        {showPollModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.97 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+              className={`w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl border p-5 shadow-2xl space-y-4 ${surfaceCls}`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="w-4 h-4 text-sky-400" />
+                  <h4 className="font-display font-bold text-sm">Create Live Poll</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPollModal(false)}
+                  className="p-1 text-slate-400 hover:text-sky-400 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreatePoll} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">Question</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={pollQuestion}
+                    onChange={(e) => setPollQuestion(e.target.value)}
+                    placeholder="Where should we meet today?"
+                    className={`w-full px-3 py-2.5 rounded-xl border text-xs outline-none focus:border-sky-400 ${
+                      isLight ? 'bg-[#F3FAFF] border-sky-200 text-slate-900' : 'bg-black border-sky-900/70 text-white'
+                    }`}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-500">Options (2–4)</label>
+                  {pollOptions.map((opt, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        required
+                        maxLength={60}
+                        value={opt}
+                        onChange={(e) =>
+                          setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                        }
+                        placeholder={`Option ${idx + 1}`}
+                        className={`flex-1 px-3 py-2 rounded-xl border text-xs outline-none focus:border-sky-400 ${
+                          isLight ? 'bg-[#F3FAFF] border-sky-200 text-slate-900' : 'bg-black border-sky-900/70 text-white'
+                        }`}
+                      />
+                      {pollOptions.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setPollOptions((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-2 text-slate-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {pollOptions.length < 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setPollOptions((prev) => [...prev, ''])}
+                      className="text-xs font-semibold text-sky-400 hover:underline cursor-pointer"
+                    >
+                      + Add option
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 bg-sky-400 hover:bg-sky-300 text-slate-950 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Send Poll
+                </button>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* IMAGE LIGHTBOX */}
       {selectedLightboxImage && (
-        <div 
-          className="fixed inset-0 bg-black/95 z-50 flex flex-col items-center justify-center p-4 select-none animate-fadeIn"
+        <div
+          className="fixed inset-0 bg-black/95 z-50 flex flex-col items-center justify-center p-4 select-none"
           onClick={() => setSelectedLightboxImage(null)}
         >
-          {/* Lightbox Controls */}
-          <div className="absolute top-4 right-4 flex items-center gap-2" onClick={e => e.stopPropagation()}>
-            <button 
+          <div className="absolute top-4 right-4 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+            <button
               onClick={() => downloadImage(selectedLightboxImage)}
-              className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-full border border-indigo-500/20 transition shadow-lg text-[10px] font-bold font-mono uppercase tracking-wider"
-              title="Download Secure Image File"
+              className="flex items-center gap-1.5 px-4 py-2 bg-sky-400 hover:bg-sky-300 text-slate-950 rounded-xl text-xs font-bold transition"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download</span>
+              <Download className="w-3.5 h-3.5" /> Download
             </button>
-            <button 
+            <button
               onClick={() => setSelectedLightboxImage(null)}
-              className="p-2 bg-neutral-900/80 hover:bg-neutral-800 text-white rounded-full border border-neutral-800 transition shadow-lg flex items-center justify-center"
-              title="Close image zoom"
+              className="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-
-          <div 
-            className="relative max-w-full max-h-[85vh] rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-950 shadow-2xl"
-            onClick={e => e.stopPropagation()}
+          <div
+            className="max-w-full max-h-[85vh] rounded-2xl overflow-hidden border border-sky-900/70"
+            onClick={(e) => e.stopPropagation()}
           >
-            <SecureImage 
-              src={selectedLightboxImage} 
-              alt="Zoomed Media" 
-              referrerPolicy="no-referrer"
-              className="max-w-full max-h-[85vh] object-contain mx-auto"
+            <SecureImage
+              src={selectedLightboxImage}
+              alt="Full preview"
+              className="max-w-full max-h-[85vh] object-contain"
             />
           </div>
-          
-          <span className="text-[10px] text-neutral-500 font-mono mt-4">
-            E2EE SECURE DIGITAL ARCHIVE • CLICK OUTSIDE TO CLOSE
-          </span>
+        </div>
+      )}
+
+      {/* CONFIRMATION MODAL */}
+      {confirmModal && (
+        <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm rounded-2xl border p-6 shadow-2xl space-y-4 ${surfaceCls}`}>
+            <div>
+              <h4 className="font-display font-bold text-base">
+                <KonnectText text={confirmModal.title} />
+              </h4>
+              <p className={`text-xs mt-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                <KonnectText text={confirmModal.description} />
+              </p>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={() => setConfirmModal(null)}
+                disabled={confirmBusy}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold ${
+                  isLight ? 'border-sky-200 text-slate-700' : 'border-sky-900/70 text-slate-300'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  setConfirmBusy(true);
+                  try {
+                    await confirmModal.onConfirm();
+                    setConfirmModal(null);
+                  } finally {
+                    setConfirmBusy(false);
+                  }
+                }}
+                disabled={confirmBusy}
+                className={`px-4 py-2 rounded-xl text-xs font-bold ${
+                  confirmModal.destructive
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+                }`}
+              >
+                {confirmBusy ? 'Working...' : confirmModal.confirmLabel}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </motion.div>

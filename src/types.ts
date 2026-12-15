@@ -8,41 +8,57 @@ export interface UserProfile {
   photoURL?: string;
   bannerURL?: string;
   bio?: string;
-  blockedUsers: string[]; // List of uids blocked by this user
-  closeFriends: string[]; // List of uids in close friends
-  customList: string[]; // List of uids in custom stories list
-  theme: string; // 'blue-white' | 'deep-dark' | 'amoled' | 'midnight-blue' | 'emerald' | 'crimson-velvet' | 'cyberpunk'
+  authMethod?: 'email' | 'google' | 'facebook' | 'whatsapp' | 'guest';
+  whatsappVerified?: boolean;
+  blockedUsers: string[];
+  closeFriends: string[];
+  customList: string[];
+  theme: string;
   customBackground?: string;
-  stealthMode: boolean; // Hide online status
-  readReceipts: boolean; // Send/receive blue double ticks
-  notificationSounds: Record<string, string>; // userId -> soundId ('default' | 'chime' | 'glass' | 'pop' | 'retro' | 'synth')
+  stealthMode: boolean;
+  readReceipts: boolean;
+  notificationSounds: Record<string, string>;
   status: 'online' | 'offline';
-  lastSeen?: any; // Firestore timestamp
+  customStatus?: string;
+  pinnedChats?: string[];
+  lastSeen?: any;
 }
 
-export type MessageType = 'text' | 'voice' | 'image' | 'sticker' | 'call_log' | 'game_challenge' | 'game_result';
+export type MessageType = 'text' | 'voice' | 'image' | 'sticker' | 'call_log';
 
-export interface GameInfo {
-  gameId: string; // ID of the mini game (e.g. 'chess', 'tictactoe')
-  gameName: string;
-  status: 'pending' | 'active' | 'completed' | 'declined';
-  turnUid: string;
-  score: Record<string, number>; // uid -> score
-  state: any; // Serialized game board or moves
-  winnerUid?: string;
+export interface MessageReplyPreview {
+  id: string;
+  senderName: string;
+  text: string;
+  type?: MessageType;
+}
+
+export interface PollOption {
+  id: string;
+  text: string;
+  votes: string[];
+}
+
+export interface ChatPoll {
+  question: string;
+  options: PollOption[];
 }
 
 export interface Message {
   id: string;
   senderId: string;
   receiverId: string;
+  senderName?: string;
   text: string;
-  timestamp: any; // Firestore timestamp
+  timestamp: any;
   type: MessageType;
-  mediaUrl?: string; // Audio base64 or sticker ID or image url
-  duration?: number; // duration of voice note in seconds
-  reactions?: Record<string, string>; // uid -> emoji (e.g. '❤️', '👍')
-  gameInfo?: GameInfo;
+  mediaUrl?: string;
+  duration?: number;
+  reactions?: Record<string, string>;
+  replyTo?: MessageReplyPreview;
+  poll?: ChatPoll;
+  starredBy?: string[];
+  edited?: boolean;
   read: boolean;
 }
 
@@ -52,13 +68,13 @@ export interface Story {
   displayName: string;
   photoURL?: string;
   mediaType: 'text' | 'image';
-  mediaUrl?: string; // Image base64 if type is image
-  text?: string; // Text content or overlay text
-  background?: string; // Hex color or gradient for text story
+  mediaUrl?: string;
+  text?: string;
+  background?: string;
   timestamp: any;
   closeFriendsOnly: boolean;
   customListOnly: boolean;
-  viewers: string[]; // List of uids who viewed this story
+  viewers: string[];
 }
 
 export interface CallSession {
@@ -67,58 +83,60 @@ export interface CallSession {
   receiverId: string;
   type: 'voice' | 'video';
   status: 'ringing' | 'connected' | 'ended';
-  timestamp: any;
+  roomId?: string;
 }
 
-export interface MiniGame {
+export interface ThemePreset {
   id: string;
   name: string;
-  description: string;
-  iconName: string; // Lucide icon identifier
-  isTwoPlayer: boolean;
+  isLight: boolean;
+  bg: string;
+  border: string;
+  text: string;
+  card: string;
+  primary: string;
+  accent: string;
 }
 
-export const LIST_OF_GAMES: MiniGame[] = [
-  { id: 'tictactoe', name: 'Tic-Tac-Toe', description: 'Classic 3x3 grid alignment game.', iconName: 'Grid', isTwoPlayer: true },
-  { id: 'connect4', name: 'Connect Four', description: 'Drop checkers to connect four in a row.', iconName: 'Columns', isTwoPlayer: true },
-  { id: 'rockpaperscissors', name: 'R-P-S', description: 'Classic Rock-Paper-Scissors shootout.', iconName: 'Hand', isTwoPlayer: true },
-  { id: 'chess', name: 'Mini-Chess', description: 'Play mini chess turns with your friend.', iconName: 'Crown', isTwoPlayer: true },
-  { id: 'checkers', name: 'Checkers', description: 'Classic draft jump-and-capture game.', iconName: 'Disc', isTwoPlayer: true },
-  { id: 'wordle', name: 'Word Guess', description: '6 attempts to solve the secret 5-letter word.', iconName: 'Hash', isTwoPlayer: false },
-  { id: 'hangman', name: 'Hangman', description: 'Guess the hidden phrase letter by letter.', iconName: 'Smile', isTwoPlayer: false },
-  { id: 'snake', name: 'Retro Snake', description: 'Eat apples and grow without hitting walls.', iconName: 'TrendingUp', isTwoPlayer: false },
-  { id: 'pong', name: 'Micro Pong', description: 'Bounce the ball past your opponent.', iconName: 'Tv', isTwoPlayer: true },
-  { id: 'memory', name: 'Memory Match', description: 'Flip cards and find matching icon pairs.', iconName: 'Layers', isTwoPlayer: false },
-  { id: 'flappy', name: 'Konnect Bird', description: 'Flap and navigate through narrow green pipes.', iconName: 'ArrowUpCircle', isTwoPlayer: false },
-  { id: 'minesweeper', name: 'Minesweeper', description: 'Uncover the safe grid cells and avoid hidden bombs.', iconName: 'Zap', isTwoPlayer: false },
-  { id: 'simonsays', name: 'Simon Sequence', description: 'Observe and repeat the flashing color sequence.', iconName: 'RefreshCw', isTwoPlayer: false },
-  { id: 'tetris', name: 'Block Drop', description: 'Fit falling blocks together to clear lines.', iconName: 'Box', isTwoPlayer: false },
-  { id: 'typing', name: 'Typing Blitz', description: 'Type the scrolling word pool before time runs out.', iconName: 'Keyboard', isTwoPlayer: false },
-  { id: 'math', name: 'Math Marathon', description: 'Race against time to solve rapid math operations.', iconName: 'PlusMinus', isTwoPlayer: false },
-  { id: 'colormatch', name: 'Stroop Reflex', description: 'Tap true/false if word color matches meaning.', iconName: 'Palette', isTwoPlayer: false },
-  { id: 'dotsandboxes', name: 'Dots & Boxes', description: 'Connect dots to claim squares and score points.', iconName: 'Layout', isTwoPlayer: true },
-  { id: 'slidepuzzle', name: '15-Puzzle', description: 'Slide sliding blocks back into perfect numerical order.', iconName: 'Grid3X3', isTwoPlayer: false },
-  { id: 'trivia', name: 'Trivia Pursuit', description: 'Multiple choice trivia across various subjects.', iconName: 'HelpCircle', isTwoPlayer: false }
+export const THEMES: ThemePreset[] = [
+  {
+    id: 'white-blue',
+    name: 'White & Light Blue',
+    isLight: true,
+    bg: 'bg-[#F3FAFF]',
+    border: 'border-sky-200',
+    text: 'text-slate-900',
+    card: 'bg-white',
+    primary: 'bg-sky-400',
+    accent: 'text-sky-500',
+  },
+  {
+    id: 'black-blue',
+    name: 'Black & Light Blue',
+    isLight: false,
+    bg: 'bg-black',
+    border: 'border-sky-900/70',
+    text: 'text-slate-100',
+    card: 'bg-[#050C18]',
+    primary: 'bg-sky-400',
+    accent: 'text-sky-400',
+  },
 ];
 
-export const THEMES = [
-  { id: 'blue-white', name: 'Blue & White', bg: 'bg-[#F3F4F6]', border: 'border-slate-200', text: 'text-slate-800', card: 'bg-white', primary: 'bg-blue-600', accent: 'text-blue-500' },
-  { id: 'high-density', name: 'High Density', bg: 'bg-[#0A0B0D]', border: 'border-neutral-800', text: 'text-[#E4E6EB]', card: 'bg-[#0E1013]', primary: 'bg-blue-600', accent: 'text-blue-500' },
-  { id: 'deep-dark', name: 'Deep Onyx', bg: 'bg-[#0A0B0D]', border: 'border-neutral-800', text: 'text-[#E4E6EB]', card: 'bg-[#0E1013]', primary: 'bg-blue-600', accent: 'text-blue-500' },
-  { id: 'amoled', name: 'Pure AMOLED', bg: 'bg-[#000000]', border: 'border-[#121212]', text: 'text-[#f8fafc]', card: 'bg-[#0a0a0a]', primary: 'bg-[#ffffff]', accent: 'text-white' },
-  { id: 'midnight-blue', name: 'Midnight Ocean', bg: 'bg-[#0b132b]', border: 'border-[#1c2541]', text: 'text-[#e0e1dd]', card: 'bg-[#1c2541]', primary: 'bg-[#3a86c8]', accent: 'text-[#3a86c8]' },
-  { id: 'emerald', name: 'Emerald Cyber', bg: 'bg-[#05110c]', border: 'border-[#0a2f1d]', text: 'text-[#e6f4ea]', card: 'bg-[#081e14]', primary: 'bg-[#10b981]', accent: 'text-[#10b981]' },
-  { id: 'crimson-velvet', name: 'Crimson Night', bg: 'bg-[#140507]', border: 'border-[#300a0d]', text: 'text-[#fbeef0]', card: 'bg-[#20080a]', primary: 'bg-[#e11d48]', accent: 'text-[#f43f5e]' },
-  { id: 'cyberpunk', name: 'Neon Cyber', bg: 'bg-[#0d0211]', border: 'border-[#2a0835]', text: 'text-[#fae8ff]', card: 'bg-[#1a0522]', primary: 'bg-[#d946ef]', accent: 'text-[#f472b6]' },
-  { id: 'football', name: 'Football Arena', bg: 'bg-[#032213]', border: 'border-[#0b3c22]', text: 'text-[#e2f3e8]', card: 'bg-[#062c19]/90', primary: 'bg-emerald-500', accent: 'text-emerald-400' },
-  { id: 'cricket', name: 'Cricket Field', bg: 'bg-[#14230c]', border: 'border-[#263c1a]', text: 'text-[#f1f7ee]', card: 'bg-[#1c2f14]/90', primary: 'bg-[#78b159]', accent: 'text-[#8dd35f]' }
-];
+export const isThemeLight = (themeId?: string): boolean => {
+  if (!themeId) return false;
+  return themeId === 'white-blue' || themeId === 'light-studio' || themeId === 'blue-white';
+};
+
+export const resolveTheme = (themeId?: string): ThemePreset => {
+  return isThemeLight(themeId) ? THEMES[0] : THEMES[1];
+};
 
 export const NOTIFICATION_SOUNDS = [
   { id: 'default', name: 'Classic Ping' },
-  { id: 'chime', name: 'Elegant Chime' },
+  { id: 'chime', name: 'Soft Chime' },
   { id: 'glass', name: 'Crystal Glass' },
-  { id: 'pop', name: 'Bubble Pop' },
-  { id: 'retro', name: '8-Bit Beep' },
-  { id: 'synth', name: 'Synth Drop' }
+  { id: 'pop', name: 'Clean Pop' },
+  { id: 'retro', name: 'Tone Pulse' },
+  { id: 'synth', name: 'Studio Bell' },
 ];

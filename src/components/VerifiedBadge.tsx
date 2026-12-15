@@ -3,7 +3,7 @@ import React from 'react';
 export function VerifiedBadge({ className = "w-3.5 h-3.5" }: { className?: string }) {
   return (
     <svg 
-      className={`${className} text-[#1D9BF0] fill-current inline-block ml-1 align-middle`} 
+      className={`${className} text-sky-400 fill-current inline-block ml-1 align-middle`} 
       viewBox="0 0 24 24" 
       aria-label="Verified Account"
       id="konnect-verified-badge"
